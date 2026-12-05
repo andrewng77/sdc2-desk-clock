@@ -23,7 +23,7 @@ runs stock, and make sure the clock joins your 2.4 GHz network. WPA2 works. **WP
 
 A full copy of the clock's flash lets an expert restore it. Do it once, before installing.
 
-1. Download `SDC2_deskclock_backup_vX.bin` from the Releases page of `https://github.com/<owner>/sdc2-desk-clock`.
+1. Download `SDC2_deskclock_backup_vX.bin` from the Releases page of `https://github.com/andrewng77/sdc2-desk-clock`.
 2. Upload it on the stock page under **Firmware Update** (or `python3 tools/install.py --ip <clock-ip> SDC2_deskclock_backup_vX.bin`).
 3. Run `python3 tools/backup.py --ip <clock-ip> --out ~/clock-backups/` (the folder is created if missing). It writes `clock-backup-....bin`
    and a `.sha256`, and checks the file.

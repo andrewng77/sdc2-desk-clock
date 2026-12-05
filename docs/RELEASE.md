@@ -35,7 +35,7 @@ shared is a fresh, history-free export of one commit, named `sdc2-desk-clock`, s
 - [ ] The stale "stock bootloader rollback" comments (`LESSONS.md` L2) are known and left; do not edit `sdkconfig.defaults`.
 - [ ] `sim/shots/scenario.log` contains absolute paths when freshly generated. Replace your home path with `<repo>` before committing a regenerated one
       (`sed -i "s#$PWD/#<repo>/#g" sim/shots/scenario.log`); the export scan refuses it otherwise.
-- [ ] `README.md` and `docs/SETUP-GUIDE.md` use `https://github.com/<owner>/sdc2-desk-clock` as a placeholder: put the real owner in the shared copy.
+- [ ] `README.md` and `docs/SETUP-GUIDE.md` use `https://github.com/andrewng77/sdc2-desk-clock` as a placeholder: put the real owner in the shared copy.
 - [ ] Decide whether to keep `LINT-REPORT.md`'s branch-era wording ("branch `lint`"): harmless, but out of date.
 
 ## 3. Create the shared repository (history-free export)

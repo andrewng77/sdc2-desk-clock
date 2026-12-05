@@ -5,7 +5,7 @@ Tested on Linux (Ubuntu under WSL2). Nothing here touches a clock.
 ## 1. Get the sources
 
 ```sh
-git clone https://github.com/<owner>/sdc2-desk-clock && cd sdc2-desk-clock
+git clone https://github.com/andrewng77/sdc2-desk-clock && cd sdc2-desk-clock
 # upstream is a SEPARATE, gitignored checkout, pinned to the commit this repo was built against (never edit it):
 git clone https://github.com/BolgarMaxym97/claude-code-desk-clock upstream
 git -C upstream checkout 996b09ef1abbd5d5cf60fd3f9f56b5d2341db6a0

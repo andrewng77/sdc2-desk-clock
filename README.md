@@ -4,7 +4,7 @@ Based on [BolgarMaxym97/claude-code-desk-clock](https://github.com/BolgarMaxym97
 
 **[Vibe coded] Unofficial desk clock firmware for the JUZIPi SD PRO (ESP32-C2 / SDC2).**
 
-**New here? Start with the [setup guide](docs/SETUP-GUIDE.md).** Repository name: `sdc2-desk-clock` (`https://github.com/<owner>/sdc2-desk-clock`).
+**New here? Start with the [setup guide](docs/SETUP-GUIDE.md).** Repository name: `sdc2-desk-clock` (`https://github.com/andrewng77/sdc2-desk-clock`).
 
 A firmware that turns the newer **JUZIPi "SD PRO" smart weather clock** (ESP32-C2) into a Claude Code status clock. It shows what
 Claude Code is doing, your usage limits, a mascot, the weather with a 5-day forecast, and Singapore public-holiday scenes.
