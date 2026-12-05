@@ -6,6 +6,18 @@ Windows PowerShell). Replace `<clock-ip>` with your clock's address. **Never sha
 New to the project? This firmware is a port of [BolgarMaxym97/claude-code-desk-clock](https://github.com/BolgarMaxym97/claude-code-desk-clock)
 to the ESP32-C2 revision of the clock. Use at your own risk: there are several ways back to the stock firmware (section 12).
 
+## Your clock arrived pre-configured? (it shows a QR code)
+
+If someone set the clock up for you and it shows stock's Wi-Fi QR code, you only need four steps:
+
+1. Scan the QR code with your phone, choose **your Wi-Fi** and enter its password. The clock shows its IP address.
+2. Download **`SDC2_deskclock_vX.Y.bin`** (the newest) from this project's [Releases](https://github.com/andrewng77/sdc2-desk-clock/releases).
+3. Open `http://<clock-ip>/` in a browser, go to **Firmware Update (OTA)**, choose that file (**keep its name**) and start the update.
+   After a minute it restarts into the desk clock, with the timezone and weather it was given already set.
+4. Install `claude-clock` and pair (section 5): `claude-clock setup --ip <clock-ip>`, then type the code shown on the clock.
+
+Everything else below is optional. To change the timezone or weather later, see sections 6 and 7.
+
 ## 1. Check your hardware
 
 1. Plug the clock in with the stock firmware and let it join your Wi-Fi (section 2). Find its IP address in your router's device list.

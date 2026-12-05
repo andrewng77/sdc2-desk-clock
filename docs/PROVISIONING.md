@@ -64,6 +64,45 @@ Tell the new owner to **keep the `.bin`** they were given. An unpaired clock tha
 reverted over the network (the token is held by no one, and the clock cannot join the new network). The path is: unplug hatch, which
 brings up stock; set up the new Wi-Fi in stock; upload the same `.bin` again (`tools/install.py` or stock's page); pair.
 
+## 5. Optional: pre-configure, then hand over without your Wi-Fi password
+
+This is what was done for the first batch of clocks. The new owner gets a clock that is already set to the right timezone and
+weather, and your Wi-Fi password never leaves your house.
+
+1. **Save the clock's factory weather key while it still runs stock** (before step 2). Every new clock seen so far ships with its own
+   OpenWeather key in stock's settings, so nobody has to share theirs:
+   ```sh
+   curl -s http://<ip>/config | python3 -c 'import json,sys; print(json.load(sys.stdin)["weatherkey"])' > ~/clock-backups/<label>/owm.key
+   ```
+2. Do sections 2 and 3 (backup, install, verify).
+3. **Pair it once, from a script, not from your own `claude-clock`.** Run `curl -X POST http://<ip>/api/pair/start`, read the 6-character
+   code from the clock, then:
+   ```sh
+   curl -s -H 'Content-Type: application/json' -d '{"code":"<CODE>"}' http://<ip>/api/pair    # → {"token":"..."}; keep it private
+   ```
+4. **Set timezone and weather** with that token (example: Singapore):
+   ```sh
+   curl -s -H "X-Clock-Token: <token>" -H 'Content-Type: application/json' \
+        -d '{"tz":"<+08>-8","owm":"<factory key>","loc":"1.29,103.85"}' http://<ip>/api/settings
+   ```
+   Check `curl -s http://<ip>/status`: `tz` is set, and `wx_code`/`fc_code` become 200 within a minute. 12-hour time is the default.
+   Singapore holidays are built in.
+5. **Hand over without your password.** Switch it to stock and give stock a fake Wi-Fi:
+   ```sh
+   curl -s -X POST -H "X-Clock-Token: <token>" http://<ip>/safety/revert         # wait until /version says SDC2 V1.2.x
+   curl -s "http://<ip>/api/set?key=ssid&value=SETUP-YOUR-WIFI"
+   curl -s "http://<ip>/api/set?key=password&value=not-your-password"
+   ```
+   Stock applies it at once, drops off your network and shows its Wi-Fi QR code. Your password in stock's settings is replaced. Our
+   firmware, the timezone/weather settings and the token stay stored on the clock.
+6. **The new owner** scans the QR code and sets up their Wi-Fi, uploads `SDC2_deskclock_vX.Y.bin` on stock's Firmware Update page (it
+   comes back already "kept", with the timezone and weather set), and runs `claude-clock setup --ip <their ip>` (a new code appears).
+   See "Your clock arrived pre-configured" at the top of [SETUP-GUIDE.md](SETUP-GUIDE.md).
+
+Caveats: flash memory can physically keep old, deleted copies of data until that area is reused. They are not readable through any
+page, only with the case open and a serial adapter. Change your Wi-Fi password afterwards if that matters to you. The backups you took
+in section 2 still contain your password: keep them private.
+
 ## Notes
 
 - Several clocks can be online at once, as long as each has its own IP. Always run the `/version` or `/safety/status` check against

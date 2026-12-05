@@ -9,6 +9,7 @@
 # - Then the scan runs over EVERY file (binary ones too). On any hit the export is deleted and the script exits 1.
 # - On success it runs `git init` (no commit, no remote, no identity). The sharer reviews, commits with their own identity and pushes.
 # Extra words to refuse (case-insensitive), e.g. your Wi-Fi name or a family name:  EXPORT_DENY="word1 word2" tools/export_release.sh ...
+# Exact strings allowed to contain a denied word (e.g. the public repo URL):  EXPORT_ALLOW="github.com/<owner>/sdc2-desk-clock"
 # Your own login name and git user name/e-mail are refused automatically.
 set -u
 export LC_ALL=C
@@ -68,7 +69,11 @@ words="$USER $(git config user.name 2>/dev/null) $(git config user.email 2>/dev/
 for w in $words; do
     [ ${#w} -ge 4 ] || continue
     esc=$(printf '%s' "$w" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
-    h=$(cd "$DEST" && grep -r -a -l -i -E -e "$esc" . 2>/dev/null | tr '\n' ' ')
+    # EXPORT_ALLOW: exact strings that may contain a denied word on purpose (e.g. the public repo URL github.com/<owner>/sdc2-desk-clock);
+    # they are blanked out before the check, so the word anywhere else still fails.
+    h=$(cd "$DEST" && grep -r -a -l -i -E -e "$esc" . 2>/dev/null | while read -r f; do
+            t=$(cat "$f"); for a in ${EXPORT_ALLOW:-}; do t=${t//"$a"/}; done
+            printf '%s' "$t" | grep -a -q -i -E -e "$esc" && printf '%s ' "$f"; done)
     [ -z "$h" ] && ok "name/denied word not present (${#w} chars)" || fail "a name or denied word (${#w} chars) appears in: $h"
 done
 for must in README.md CLAUDE.md LICENSE docs/HANDBOOK.md port/sdkconfig.defaults stage1/sdkconfig.defaults; do
