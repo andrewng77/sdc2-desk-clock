@@ -1,0 +1,107 @@
+slideshow hooks (stage 2c): main.cpp loop() hands the screen to slideshowTick (port/slide) before screensUpdate; screens.cpp can be told to repaint;
+fetchTick waits while a slideshow run holds its 24 KB; Info::messageOn; POST/GET /api/slideshow (RAM only).
+
+diff -ruN a/lib/model/info.h b/lib/model/info.h
+--- a/lib/model/info.h	2026-12-05 12:01:30.316445451 +0800
++++ b/lib/model/info.h	2026-12-05 12:01:30.332112633 +0800
+@@ -95,6 +95,7 @@
+     void restore(const TodaySnap &t) { day_ = t.day; busyMs_ = t.busyMs; answers_ = t.answers; commits_ = t.commits; }
+     // `claude-clock say`: a message pinned on the card for forMs (empty text or 0 ms clears it).
+     void onMessage(const std::string &title, const std::string &detail, uint32_t now, uint32_t forMs);
++    bool messageOn(uint32_t now) const { return !msg_.empty() && now - msgAt_ < msgFor_; }  // a say-message is pinned on the card
+     WeekLog &week() { return week_; }
+     void setDay(int32_t dayNum, int wday) { dayNum_ = dayNum; wday_ = wday; }  // local day number, 0 = Sunday
+     void alertsOff() { hasUb_ = hasMac_ = on_ = ended_ = false; }  // region cleared: no alert, no all-clear
+diff -ruN a/src/api.cpp b/src/api.cpp
+--- a/src/api.cpp	2026-12-05 12:01:30.320362247 +0800
++++ b/src/api.cpp	2026-12-05 12:01:30.332112633 +0800
+@@ -14,6 +14,7 @@
+ #include "net.h"
+ #include "portal.h"
+ #include "store.h"
++#include "slideshow.h"
+ 
+ extern bool safeBoot;
+ extern uint32_t heapMin;
+@@ -313,6 +314,20 @@
+     server.on("/api/pair/start", HTTP_POST, handlePairStart);
+     server.on("/api/pair", HTTP_POST, handlePair);
+     server.on("/api/settings", HTTP_POST, handleSettings);
++    server.on("/api/slideshow", HTTP_GET, []() {
++        if (!authorized()) return;
++        srv->send(200, "application/json", slideshowJson());
++    });
++    server.on("/api/slideshow", HTTP_POST, []() {  // {"on": true|false, "idle": seconds 5..86400}: kept in RAM only
++        if (!authorized()) return;
++        JsonDocument doc;
++        if (!parseBody(doc)) return;
++        if (!slideshowSet(doc["on"].is<bool>() ? int(doc["on"].as<bool>()) : -1, doc["idle"] | 0u)) {
++            srv->send(400, "application/json", "{\"error\":\"slideshow\"}");
++            return;
++        }
++        ok();
++    });
+     server.on("/api/info", HTTP_POST, handleInfo);
+     server.on("/api/wifi-setup", HTTP_POST, []() {  // open the setup AP for 10 min (change network from the Mac)
+         if (!authorized()) return;
+diff -ruN a/src/fetch.cpp b/src/fetch.cpp
+--- a/src/fetch.cpp	2026-12-05 12:01:30.320362247 +0800
++++ b/src/fetch.cpp	2026-12-05 12:01:30.336029429 +0800
+@@ -6,6 +6,7 @@
+ #include "net.h"
+ #include <time.h>
+ #include "forecast_stream.h"
++#include "slideshow.h"
+ 
+ static Info info;
+ static uint32_t nextWx = 10000, nextAlert = 5000, nextFc = 20000;  // first fetch a few seconds after boot
+@@ -162,7 +163,7 @@
+ 
+ void fetchTick(uint32_t now) {
+     // safe mode (crash loop): no outside data at all, the parsers are the riskiest code
+-    if (safeBoot || WiFi.status() != WL_CONNECTED || netSetupMode()) return;
++    if (safeBoot || WiFi.status() != WL_CONNECTED || netSetupMode() || slideshowActive()) return;  // a slideshow holds 24 KB: no HTTP meanwhile
+     if (*deviceRegion() && due(now, nextAlert)) { fetchAlert(now); return; }  // one request per loop
+     if (*deviceOwm() && *deviceLoc() && due(now, nextWx)) { fetchWeather(now); return; }
+     if (*deviceOwm() && *deviceLoc() && due(now, nextFc)) { fetchForecast(now); return; }
+diff -ruN a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp	2026-12-05 12:01:30.320362247 +0800
++++ b/src/main.cpp	2026-12-05 12:01:30.336029429 +0800
+@@ -16,6 +16,7 @@
+ #include "wifisetup.h"
+ #include "panel.h"
+ #include "screens.h"
++#include "slideshow.h"
+ 
+ TFT_eSPI tft;
+ static ESP8266WebServer server(80);
+@@ -146,6 +147,7 @@
+         heapMin = min<uint32_t>(heapMin, ESP.getFreeHeap());
+         feedToday(lt, now);
+     }
++    if (slideshowTick(model, now, lt)) return;  // an idle photo/GIF slideshow owns the screen
+     bool frame = now - lastFrame >= FRAME_MS;
+     if (frame) { lastFrame = now; tick++; }
+     screensUpdate(model, now, lt, epoch, netInfo(), frame, tick);
+diff -ruN a/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp	2026-12-05 12:01:30.324279042 +0800
++++ b/src/screens.cpp	2026-12-05 12:01:30.336029429 +0800
+@@ -51,6 +51,7 @@
+ static int lastMinuteKey = -1000;
+ static String lastTopL, lastTopR, lastGauge;
+ static String lineCache[3];  // verb / target / detail
++void screensRedraw() { firstDraw = true; }
+ 
+ static const int SMALL_W = 14 * lay::SMALL_PX;
+ 
+diff -ruN a/src/screens.h b/src/screens.h
+--- a/src/screens.h	2026-12-05 12:01:30.320362247 +0800
++++ b/src/screens.h	2026-12-05 12:01:30.336029429 +0800
+@@ -21,6 +21,7 @@
+ };
+ 
+ void screensBegin();
++void screensRedraw();   // repaint everything on the next screensUpdate (the slideshow drew over the screen)
+ // Preview the New Year look on the device for a while (season; with midnight=true also fireworks + year).
+ void screensPreviewNewYear(uint32_t forMs, bool midnight);
+ // Preview scenes on the clock screen: one by name, or all idle scenes one after another (name == nullptr).

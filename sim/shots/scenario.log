@@ -1,0 +1,96 @@
+network namespace: loopback only; an outside address answers: unreachable (errno 101)
+== GET /status
+{"fw":"sim","ip":"127.0.0.1","rssi":-52,"heap":38000,"maxblock":30000,"heapmin":38000,"reset":"Power on","uptime":0,"sessions":0,"busy":0,"screen":"Sleep","h5":0,"d7":0,"list":[],"time":"05:41","setup":false,"fails":0,"ssid":"sim-lan","fs":true,"safe":false,"settings":true,"tz":"EET-2EEST,M3.5.0/3,M10.5.0/4","lang":"en","night":"23-7","bright":"80/20","face":0,"pin":"","weather":"off","alerts":"off","alert":"none","wx_code":0,"alert_code":0,"fc_code":0,"card":" / "}
+shot 00-boot: screen=Sleep sessions=0 busy=0 h5=0 d7=0
+== setup (pairing, answers the code prompt from the simulator's stdout)
+Found Claude Clock sim at http://127.0.0.1:8080
+Enter the 6-character code shown on the clock: shot 01-pairing-code (code in log: pairing code: FKN87K)
+Paired. Settings saved in <repo>/sim/fakehome/.config/claude-clock
+Timezone set: Asia/Singapore (<+08>-8)
+Clock language: English
+
+Claude Code settings (<repo>/sim/fakehome/.claude/settings.json) will get:
+  - a `claude-clock hook` entry for 12 events (your other hooks stay)
+  - a statusline that only forwards your 5h / 7d limits (shows nothing)
+Done. Start (or restart) Claude Code and watch the clock.
+== config written under fakehome:
+.claude/settings.json
+.config/claude-clock/config.json
+shot 02-paired-clock: screen=Clock sessions=0 busy=0 h5=0 d7=0
+== claude-clock say
+say exit=0
+shot 03-say-build-done: screen=Clock sessions=0 busy=0 h5=0 d7=0
+say off exit=0
+== hook events
+shot 04-prompt-submit: screen=Working sessions=1 busy=1 h5=0 d7=0
+shot 05-pretooluse-bash: screen=Working sessions=1 busy=1 h5=0 d7=0
+shot 06-pretooluse-edit: screen=Working sessions=1 busy=1 h5=0 d7=0
+shot 07-notification-permission: screen=Permission sessions=1 busy=0 h5=0 d7=0
+shot 08-stop: screen=Done sessions=1 busy=0 h5=0 d7=0
+== statusline with rate limits
+shot 09-statusline-limits: screen=Done sessions=1 busy=0 h5=42 d7=71
+== claude-clock status
+Clock      http://127.0.0.1:8080
+Firmware   sim
+Shows      Done  11:42
+Sessions   1
+Wi-Fi      sim-lan
+Timezone   <+08>-8
+Weather    off
+Alerts     off (now: none)
+Levels     no token
+Calendar   off
+Health     Wi-Fi -52 dBm (good) · up 0s · memory 37 KB free (lowest 37 KB) · last restart: power on
+Settings   http://claude-clock.local/  or  http://127.0.0.1:8080/  (open in a browser on this network)
+This tool  1.3.2
+shot 10-stopfailure-limit: screen=LimitReached sessions=1 busy=0 h5=42 d7=71
+shot 11-session-end: screen=LimitReached sessions=0 busy=0 h5=42 d7=71
+== weather phase (fixture server on 127.0.0.1:8090)
+shot 12a-clock-face-back: screen=Clock sessions=0 busy=0 h5=3 d7=71
+OpenWeather key saved on the clock.
+config key exit=0
+Weather for 1.29,103.85
+config city exit=0
+== requests the fixture saw:
+/x 401 40B
+/data/2.5/weather?units=metric&lat=1.29&lon=103.85&appid=*** 200 408B
+/data/2.5/forecast?units=metric&lat=1.29&lon=103.85&appid=*** 200 16223B
+shot 12-weather-now: card=[+30° cloudy / feels +34° · rain 14h]
+shot 13-forecast-day1: card=[Sat 32°/27° / rain]
+shot 14-forecast-day2: card=[Sun 33°/26° / storm]
+shot 15-forecast-day3: card=[Mon 31°/26° / cloudy]
+shot 16-forecast-day4: card=[Tue 30°/25° / drizzle]
+shot 17-forecast-day5: card=[Wed 34°/26° / cloudy]
+== a cold place (snow, negative temperatures)
+Weather for 60.17,24.94
+shot 18-cold-now: card=[-4° snow / feels -9° · rain 14h]
+shot 19-cold-forecast: card=[Sat -2°/-6° / snow]
+== geocode through the clock (the settings page's call): -0.005,0.125 must read -0.01,0.13
+{"name":"Edge","loc":"-0.01,0.13"}
+{"name":"Singapore","loc":"1.29,103.85"}
+== chunked answers (a server that ignores HTTP/1.0)
+Weather for 1.29,103.85
+shot 20-forecast-chunked: card=[Mon 31°/26° / cloudy]
+== weather off: the days go away at once
+Weather off.
+cards over the next 12 s (no day may be among them):
+  card: Today 0m / 1 ans. · 0 commits
+  card: +30° cloudy / feels +34° · rain 14h
+  card: Today 0m / 1 ans. · 0 commits
+  card: +30° cloudy / feels +34° · rain 14h
+no forecast day shown after weather off
+== requests the fixture saw (appid masked):
+/x 401 40B chunked
+/data/2.5/weather?units=metric&lat=1.29&lon=103.85&appid=*** 200 408B chunked
+/data/2.5/forecast?units=metric&cnt=4&lat=1.29&lon=103.85&appid=*** 200 1810B chunked
+/data/2.5/forecast?units=metric&lat=1.29&lon=103.85&appid=*** 200 16223B chunked
+== Wi-Fi setup mode (POST /api/wifi-setup): the rescue message, not upstream's QR for a Claude-Clock AP that does not exist on this port
+{"ok":true}
+shot setup-rescue: setup=True
+no failed sends (no down.stamp): host program never left 127.0.0.1
+real ~/.claude and ~/.config/claude-clock untouched
+== sim log
+[sim] viewer on http://127.0.0.1:8081/
+[sim] clock API on http://127.0.0.1:8080
+[sim] up. pair with: claude-clock setup --ip 127.0.0.1:8080
+[sim] pairing code: FKN87K

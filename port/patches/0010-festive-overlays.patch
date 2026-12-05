@@ -1,0 +1,39 @@
+festive overlays (v0.7): seasonLayer() ends with festiveLayer() (port/sg/festive.cpp: lanterns, pelita, bunting, diyas on top of the season scenery;
+National Day = red/white bunting, never the flag: the National Symbols Act forbids a modified flag);
+
+diff -ruN a/lib/model/season.cpp b/lib/model/season.cpp
+--- a/lib/model/season.cpp
++++ b/lib/model/season.cpp
+@@ -2,6 +2,7 @@
+ // only while it plays an action. Colours: fixed slots + S_F (green, reserved in every palette).
+ #include <math.h>
+ #include "scene.h"
++#include "festive.h"
+ // Coordinates are screen px; the clock shows x 43..195 of the stage (it is drawn 1.2x larger and cropped).
+ 
+ void seasonLayer(Canvas &c, int month, uint32_t t, bool moving) {
+@@ -49,4 +50,5 @@
+                 } else R(c, x, y, 2, 2, S_HATW);
+             }
+     }
++    festiveLayer(c, t, moving);  // port/sg/festive.cpp: festival decorations on top of the season
+ }
+diff -ruN a/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp
++++ b/src/screens.cpp
+@@ -12,6 +12,7 @@
+ #include "qrcode.h"
+ #include "wifisetup.h"
+ #include "scenetitles.h"
++#include "festive.h"
+ #include "device.h"
+ 
+ extern bool safeBoot;
+@@ -1129,6 +1130,7 @@
+                     drawSceneStage(sc, idle.sceneTick(it), it, hat);
+                     if (sc.kind == SceneKind::Holiday) { caption = sceneCaption(sc.name, sc.caption); date = sc.date; }
+                 } else {
++                    festiveSetDate(lt.year, lt.month, lt.day);
+                     drawStage(pose, P_BODY, hat, hat, it, idle.act() == IdleAct::Rest, lt.synced ? lt.month : 0);
+                 }
+                 Info::Card card = infoState().card(now, lt.month * 32 + lt.day, lt.synced ? uint32_t(time(nullptr)) : 0);

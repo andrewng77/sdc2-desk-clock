@@ -1,0 +1,13 @@
+# Allow-list of static constructors (_GLOBAL__sub_I_*) in the release ELF. A symbol not listed here fails scripts/lint.sh (d4).
+# Each runs before app_main and costs RAM/flash, so adding one needs a reason. Names are the mangled init-function names.
+_GLOBAL__sub_I_AP_SSID
+_GLOBAL__sub_I_MDNS
+_GLOBAL__sub_I__Z11deviceBeginv
+_GLOBAL__sub_I__Z19screensPreviewScenePKc
+_GLOBAL__sub_I__Z9fetchDiagv
+_GLOBAL__sub_I_tft
+# libstdc++ internals (exception/terminate/nothrow runtime):
+_GLOBAL__sub_I__ZN10__cxxabiv111__terminateEPFvvE
+_GLOBAL__sub_I__ZN17__eh_globals_init7_S_initE
+_GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv
+_GLOBAL__sub_I__ZSt7nothrow

@@ -1,0 +1,47 @@
+diff -ruN a/lib/model/scenes.cpp b/lib/model/scenes.cpp
+--- a/lib/model/scenes.cpp	2026-12-05 10:59:04.791384527 +0800
++++ b/lib/model/scenes.cpp	2026-12-05 10:59:04.834571040 +0800
+@@ -1,14 +1,15 @@
+ #include "scenes_internal.h"
+ #include <string.h>
+ 
+-int sceneCount() { return SCENES_A_N + SCENES_B_N + SCENES_C_N + SCENES_W_N; }
++int sceneCount() { return SCENES_A_N + SCENES_B_N + SCENES_C_N + SCENES_SG_N + SCENES_W_N; }
+ 
+ Scene sceneAt(int i) {
+     const Scene *src;
+     if (i < SCENES_A_N) src = &SCENES_A[i];
+     else if ((i -= SCENES_A_N) < SCENES_B_N) src = &SCENES_B[i];
+     else if ((i -= SCENES_B_N) < SCENES_C_N) src = &SCENES_C[i];
+-    else src = &SCENES_W[i - SCENES_C_N];
++    else if ((i -= SCENES_C_N) < SCENES_SG_N) src = &SCENES_SG[i];  // port/sg: before the work scenes, so no idle scene's index moves
++    else src = &SCENES_W[i - SCENES_SG_N];
+     Scene s;
+     memcpy_P(&s, src, sizeof s);
+     return s;
+diff -ruN a/lib/model/scenes_internal.h b/lib/model/scenes_internal.h
+--- a/lib/model/scenes_internal.h	2026-12-05 10:59:04.799236622 +0800
++++ b/lib/model/scenes_internal.h	2026-12-05 10:59:04.834571040 +0800
+@@ -1,5 +1,5 @@
+ // Scene tables per board; combined by scenes.cpp.
+ #pragma once
+ #include "scene.h"
+-extern const Scene SCENES_A[], SCENES_B[], SCENES_C[], SCENES_W[];
+-extern const int SCENES_A_N, SCENES_B_N, SCENES_C_N, SCENES_W_N;
++extern const Scene SCENES_A[], SCENES_B[], SCENES_C[], SCENES_SG[], SCENES_W[];
++extern const int SCENES_A_N, SCENES_B_N, SCENES_C_N, SCENES_SG_N, SCENES_W_N;
+diff -ruN a/lib/model/scenetitles.cpp b/lib/model/scenetitles.cpp
+--- a/lib/model/scenetitles.cpp	2026-12-05 10:59:04.807088715 +0800
++++ b/lib/model/scenetitles.cpp	2026-12-05 10:59:04.838497089 +0800
+@@ -31,7 +31,10 @@
+     "all-clear|All clear|Відбій тривоги\nstorm|Thunderstorm|Гроза\nfog|Fog|Туман\nmeeting-now|In a meeting|На зустрічі\n"
+     "rain|Rain|Дощ\nsnow|Snow|Сніг\nhot|Heat|Спека\nwind|Wind|Вітер\nmorning|Morning|Ранок\nlunch|Lunch|Обід\n"
+     "evening|Evening|Вечір\nfriday|Friday|П'ятниця\nmonday|Monday|Понеділок\nlimit-reset|Limits reset|Ліміти оновились\n"
+-    "long-session|Long session|Довга сесія\nmeeting|Meeting soon|Скоро зустріч\nalert|Air-raid alert|Тривога\n";
++    "long-session|Long session|Довга сесія\nmeeting|Meeting soon|Скоро зустріч\nalert|Air-raid alert|Тривога\n"
++    "sg-cny|Chinese New Year|Китайський Новий рік\nsg-puasa|Hari Raya Puasa|Харі Райя Пуаса\nsg-haji|Hari Raya Haji|Харі Райя Хаджі\n"
++    "sg-vesak|Vesak Day|День Весак\nsg-national|Singapore National Day|День Сінгапуру\nsg-deepavali|Deepavali|Діпавалі\n"
++    "sg-labour|Labour Day (SG)|День праці (Сінгапур)\n";
+ 
+ std::string sceneTitle(const char *name) {
+     size_t n = strlen(name);

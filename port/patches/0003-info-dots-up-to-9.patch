@@ -1,0 +1,15 @@
+--- a/src/screens.cpp
++++ b/src/screens.cpp
+@@ -891,9 +891,10 @@
+     dotsShown = key;
+     tft.fillRect(lay::CX - 30, lay::INFO_DOTS_Y - 5, 60, 10, col::BG);
+     if (items < 2) return;
+-    int x0 = lay::CX - (items - 1) * 5;
++    int step = items > 5 ? 6 : 10;  // up to 9 items (5 forecast days): closer, so the row stays inside the cleared 60 px
++    int x0 = lay::CX - (items - 1) * step / 2;
+     for (int i = 0; i < items; i++)
+-        tft.fillSmoothCircle(x0 + i * 10, lay::INFO_DOTS_Y, i == index ? 3 : 2, i == index ? col::INK : col::DIM, col::BG);
++        tft.fillSmoothCircle(x0 + i * step, lay::INFO_DOTS_Y, i == index ? 3 : 2, i == index ? col::INK : col::DIM, col::BG);
+ }
+ 
+ // Work screens: scene by the focus session's state and tool; restarts when either changes.

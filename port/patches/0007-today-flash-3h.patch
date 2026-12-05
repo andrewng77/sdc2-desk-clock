@@ -1,0 +1,20 @@
+Flash wear: the "today with Claude" stats (busy time, answers, commits) and the week record go to the settings record in flash at most
+every 3 h instead of every 30 min. On this port that record lives in the stock firmware's NVS partition (port/main/platform_idf.cpp),
+which is shared and small, so ~8 writes a day instead of ~48 keeps wear down.
+Trade-off: a power cut loses up to 3 h of today's stats after the last flash save (a warm restart, OTA or crash loses nothing: the
+RTC-memory copy is written every second and restored first).
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -54,9 +54,9 @@
+ }
+ 
+ // "Today with Claude" on the info card: busy time, answers and commits of the local day. Kept across restarts:
+-// RTC memory every second (survives reset, OTA and crashes), the flash settings record every 30 min (survives
+-// power loss; ~50 writes a day spread over two sectors).
+-static const uint32_t RTC_TODAY = 66, TODAY_MAGIC = 0x70DA7001, TODAY_FLASH_MS = 30u * 60000u;
++// RTC memory every second (survives reset, OTA and crashes), the flash settings record every 3 h (survives
++// power loss; ~8 writes a day spread over two sectors).
++static const uint32_t RTC_TODAY = 66, TODAY_MAGIC = 0x70DA7001, TODAY_FLASH_MS = 3u * 3600000u;
+ struct RtcToday { uint32_t magic; TodaySnap t; uint32_t check; };
+ 
+ static uint32_t todayCheck(const TodaySnap &t) { return TODAY_MAGIC ^ uint32_t(t.day) * 2654435761u ^ t.busyMs ^ uint32_t(t.answers) << 8 ^ uint32_t(t.commits) << 20; }

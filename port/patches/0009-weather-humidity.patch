@@ -1,0 +1,50 @@
+Weather card: humidity. WeatherNow gets humidity (main.humidity of the /weather answer, 0..100, -1 unknown); parseOwm reads it.
+Line 2 with a humidity: "feels +34° · 78%" (the wind gives way: "feels +34° · 3 m/s · 78%" is 149 px, the card text 142 px), and
+with a rain/snow/storm hint "78% · rain 17h" ("feels" gives way). Without a humidity both lines are upstream's, unchanged.
+--- a/lib/model/info.cpp
++++ b/lib/model/info.cpp
+@@ -27,6 +27,8 @@
+     out.feels = int(lround(feels));
+     size_t ic = json.find("\"icon\":\"");
+     out.night = ic != std::string::npos && json.compare(ic + 10, 1, "n") == 0;
++    double hum;
++    out.humidity = numberAfter(json, "\"humidity\":", hum) && hum >= 0 && hum <= 100 ? int(lround(hum)) : -1;
+     return true;
+ }
+ 
+@@ -162,6 +164,11 @@
+ 
+ std::string weatherDetail(const WeatherNow &w) {
+     char b[16];
++    // "feels +34° · 78%": appended to the wind line it does not fit the card (142 px), so the wind makes room for it
++    if (w.humidity >= 0) {
++        snprintf(b, sizeof b, " %d%%", w.humidity);
++        return std::string(tr(T_FEELS)) + " " + deg(w.feels) + " ·" + b;
++    }
+     snprintf(b, sizeof b, " %d ", w.wind);
+     return std::string(tr(T_FEELS)) + " " + deg(w.feels) + " ·" + b + tr(T_MPS);
+ }
+@@ -385,9 +392,11 @@
+         w.line2 = weatherDetail(wx_);
+         bool fc = fcKind_ != Weather::Unknown && fcHour_ >= 0 && epoch && fcAt_ > epoch && now - fcRx_ < FORECAST_FRESH_MS &&
+                   precipOf(wx_.id) != fcKind_;  // not "rain at" while it already rains
+-        if (fc)  // keep "feels", drop the wind: "feels +1° · rain at 18:00"
+-            w.line2 = std::string(tr(T_FEELS_SHORT)) + " " + deg(wx_.feels) + " · " +
++        if (fc) {  // keep "feels", drop the wind: "feels +1° · rain at 18:00"; with a humidity "feels" makes room: "78% · rain at 18:00"
++            std::string lead = wx_.humidity >= 0 ? std::to_string(wx_.humidity) + "%" : std::string(tr(T_FEELS_SHORT)) + " " + deg(wx_.feels);
++            w.line2 = lead + " · " +
+                       tr(fcKind_ == Weather::Snow ? T_FC_SNOW : fcKind_ == Weather::Storm ? T_FC_STORM : T_FC_RAIN) + forecastHour(fcHour_);
++        }
+         return w;
+     }
+     if (k >= 0 && k < nfc) {  // "Sat 31°/26°" / "rain"
+--- a/lib/model/info.h
++++ b/lib/model/info.h
+@@ -17,6 +17,7 @@
+     int wind = 0;        // m/s, rounded
+     int feels = 0;       // °C, rounded
+     bool night = false;  // OpenWeather icon "..n"
++    int humidity = -1;   // %, 0..100; -1 unknown (absent or out of range in the answer)
+ };
+ 
+ enum class InfoIcon : uint8_t { None, Sun, Moon, SunCloud, MoonCloud, Cloud, Rain, Snow, Storm, Fog, Claude, Siren, Star, Calendar, Message };

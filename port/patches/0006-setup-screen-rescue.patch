@@ -1,0 +1,29 @@
+Wi-Fi setup mode screen. After repeated join failures (or POST /api/wifi-setup) upstream enters "setup mode" and draws a QR code and
+steps for its "Claude-Clock" access point and captive portal. This port has neither (net.cpp's WiFi.softAP is a no-op here, there is
+no portal); the AP that can really exist is main.c's open "DeskClock-Rescue", which serves only /safety/status and /safety/revert.
+The screen therefore says, in English: Wi-Fi not reachable, the rescue network's name, and the unplug hatch (3 power-ups within
+10 s each, which starts the stock firmware). Upstream's pages stay below the early return, unreachable. Fetches stay paused in setup
+mode, as upstream does.
+--- a/src/screens.cpp
++++ b/src/screens.cpp
+@@ -516,6 +516,20 @@
+ 
+ // Pages: QR (join the AP) <-> steps, every 8 s; checking / result pages while the phone sends a network.
+ static void drawSetup(const NetInfo &net, uint32_t now, bool frame, uint32_t tick) {
++    // DeskClock port: there is no setup portal and no "Claude-Clock" access point here (main.c's rescue AP is "DeskClock-Rescue" and
++    // serves only /safety/*), so say what is true instead of the QR / steps pages below, which can no longer be reached.
++    if (lineCache[0] != "rescue") {
++        lineCache[0] = "rescue";
++        tft.fillScreen(col::BG);
++        text(F_TOP, "NO WI-FI", lay::CX, lay::TOP_BASE, col::MUTED, col::BG, C_BASELINE);
++        text(F_S3, "Wi-Fi not reachable", lay::CX, 60, col::AMBER, col::BG, MC_DATUM);
++        text(F_S3, "Rescue Wi-Fi:", lay::CX, 96, col::MUTED, col::BG, MC_DATUM);
++        text(F_S, "DeskClock-Rescue", lay::CX, 120, col::INK, col::BG, MC_DATUM);
++        text(F_S3, "Back to stock: unplug and", lay::CX, 158, col::MUTED, col::BG, MC_DATUM);
++        text(F_S3, "replug 3 times,", lay::CX, 180, col::MUTED, col::BG, MC_DATUM);
++        text(F_S3, "within 10 s each", lay::CX, 202, col::MUTED, col::BG, MC_DATUM);
++    }
++    return;
+     int page = net.test == TEST_RUNNING ? 2 : net.test == TEST_FAIL ? 3
+              : (net.test == TEST_OK || net.test == TEST_OK_UNSAVED) ? 4 : int((now / 8000) % 2);
+     String key = String(page) + net.testSsid;

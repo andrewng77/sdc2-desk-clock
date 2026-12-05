@@ -1,0 +1,87 @@
+--- a/src/fetch.cpp
++++ b/src/fetch.cpp
+@@ -5,21 +5,36 @@
+ #include "device.h"
+ #include "net.h"
+ #include <time.h>
++#include "forecast_stream.h"
+ 
+ static Info info;
+ static uint32_t nextWx = 10000, nextAlert = 5000, nextFc = 20000;  // first fetch a few seconds after boot
+ static const uint32_t WX_EVERY = 15u * 60000u, WX_RETRY = 5u * 60000u, ALERT_EVERY = 30000, ALERT_RETRY = 60000,
+                       FC_EVERY = 60u * 60000u, FC_RETRY = 10u * 60000u;
+ static const uint16_t TIMEOUT_MS = 2500;
++// 5-day forecast (port): first fetch after the first weather answer, then every 3 h; a failure retries after 5 min, doubling to 1 h.
++static uint32_t nextDays = 0, daysRetry = 5u * 60000u, wxKey = 0;
++static const uint32_t DAYS_EVERY = 3u * 3600000u, DAYS_RETRY_MIN = 5u * 60000u, DAYS_RETRY_MAX = 60u * 60000u;
++static bool daysArmed = false;
+ static FetchDiag diag;
+ const FetchDiag &fetchDiag() { return diag; }
+ 
+ Info &infoState() { return info; }
+ 
++static uint32_t hashStr(uint32_t k, const char *s) {  // FNV-1a, and a "|" between the parts
++    for (; *s; s++) k = (k ^ uint8_t(*s)) * 16777619u;
++    return (k ^ '|') * 16777619u;
++}
++
++static uint32_t wxHash() { return hashStr(hashStr(2166136261u, deviceOwm()), deviceLoc()); }
++
+ void fetchSoon() {  // settings changed; 3 s later: claude-clock has just asked the same source (limit 2 req/s per address)
+     uint32_t now = millis();
+     nextWx = nextAlert = now + 3000;
+     nextFc = now + 6000;
++    if (wxHash() != wxKey) { wxKey = wxHash(); infoState().forecastDaysOff(); }  // another key or place: the days on show are the old one's
++    if (!*deviceOwm() || !*deviceLoc()) { daysArmed = false; infoState().forecastDaysOff(); }  // weather off
++    else if (daysArmed) nextDays = now + 9000;
+ }
+ 
+ static bool due(uint32_t now, uint32_t at) { return int32_t(now - at) >= 0; }
+@@ -42,6 +57,7 @@
+     }
+     http.end();
+     nextWx = now + (ok ? WX_EVERY : WX_RETRY);
++    if (ok && !daysArmed) { daysArmed = true; nextDays = now + 2000; wxKey = wxHash(); }
+ }
+ 
+ // Next 12 h (4 steps of 3 h): the first step with rain / snow / a storm -> "rain at 18:00" on the weather card.
+@@ -84,6 +100,31 @@
+     nextFc = now + (ok ? FC_EVERY : FC_RETRY);
+ }
+ 
++// The next 5 days: the same endpoint without cnt (40 steps, ~16 KB), streamed into 5 day buckets (forecast_stream.h): the
++// body is never held. Kept in RAM only.
++static void fetchDays(uint32_t now) {
++    time_t epoch = time(nullptr);
++    if (epoch < 1600000000) { nextDays = now + 20000; return; }  // clock not set: the day boundaries are unknown
++    String loc = deviceLoc();
++    int c = loc.indexOf(',');
++    WiFiClient cl;
++    HTTPClient http;
++    http.setTotalTimeout(8000);  // ~16 KB streamed over several seconds on a slow link: 8 s for this request, every other one keeps 4 s
++    String url = String("http://api.openweathermap.org/data/2.5/forecast?units=metric&lat=") + loc.substring(0, c) +
++                 "&lon=" + loc.substring(c + 1) + "&appid=" + deviceOwm();
++    bool ok = false;
++    int code = http.begin(cl, url) ? http.GET() : -1;
++    if (code == 200) {
++        FcAgg agg{uint32_t(epoch)};
++        FcDay days[FC_DAYS];
++        int n = fcReadSteps(http.getStream(), agg) ? agg.finish(days) : 0;
++        if (n > 0) { info.onForecastDays(days, n, now); ok = true; }
++    }
++    http.end();
++    if (ok) { nextDays = now + DAYS_EVERY; daysRetry = DAYS_RETRY_MIN; }
++    else { nextDays = now + daysRetry; daysRetry = daysRetry * 2 > DAYS_RETRY_MAX ? DAYS_RETRY_MAX : daysRetry * 2; }
++}
++
+ static void fetchAlert(uint32_t now) {
+     WiFiClient cl;
+     HTTPClient http;
+@@ -125,5 +166,6 @@
+     if (safeBoot || WiFi.status() != WL_CONNECTED || netSetupMode()) return;
+     if (*deviceRegion() && due(now, nextAlert)) { fetchAlert(now); return; }  // one request per loop
+     if (*deviceOwm() && *deviceLoc() && due(now, nextWx)) { fetchWeather(now); return; }
+-    if (*deviceOwm() && *deviceLoc() && due(now, nextFc)) fetchForecast(now);
++    if (*deviceOwm() && *deviceLoc() && due(now, nextFc)) { fetchForecast(now); return; }
++    if (daysArmed && *deviceOwm() && *deviceLoc() && due(now, nextDays)) fetchDays(now);
+ }

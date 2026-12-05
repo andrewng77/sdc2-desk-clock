@@ -1,0 +1,3 @@
+port/third_party/littlefs/lfs.c
+port/third_party/littlefs/lfs_util.c
+port/third_party/tjpgd/tjpgd.c

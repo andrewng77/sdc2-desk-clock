@@ -1,0 +1,29 @@
+upstream/
+build/
+**/build/
+secrets.h
+.venv/
+sdkconfig
+sdkconfig.old
+# the owner's private full-flash dump lives in backup/ (the backup image's source is backup-fw/)
+backup/
+.env*
+.reviews/
+
+# simulator
+sim/build/
+sim/build-asan/
+sim/hostbin/
+sim/fakehome/
+sim/state/
+!sim/shim/secrets.h
+**/dist/*.bin
+!port/main/rt/secrets.h
+sim/state-sg/
+
+# never commit images, backups or their checksums (they embed the Wi-Fi password)
+*.bin
+clock-backup-*
+*.sha256
+__pycache__/
+sim/state-festive/

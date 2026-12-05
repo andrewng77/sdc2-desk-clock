@@ -1,0 +1,22 @@
+--- a/src/webui.cpp
++++ b/src/webui.cpp
+@@ -8,6 +8,7 @@
+ #include "config.h"
+ #include "device.h"
+ #include "fetch.h"
++#include "fmt2.h"
+ 
+ static ESP8266WebServer *srv;
+ 
+@@ -231,7 +232,10 @@
+     http.end();
+     JsonObject p = doc[0];
+     char loc[32];
+-    snprintf(loc, sizeof loc, "%.2f,%.2f", p["lat"].as<double>(), p["lon"].as<double>());
++    char lat[16], lon[16];  // newlib nano printf has no %f: fmt2 rounds to 2 decimals with integers
++    fmt2(lat, sizeof lat, p["lat"].as<double>());
++    fmt2(lon, sizeof lon, p["lon"].as<double>());
++    snprintf(loc, sizeof loc, "%s,%s", lat, lon);
+     JsonDocument out;
+     const char *local = p["local_names"][deviceLang()] | (const char *)nullptr;
+     out["name"] = local ? local : (p["name"] | "");

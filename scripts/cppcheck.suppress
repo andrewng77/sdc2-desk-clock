@@ -1,0 +1,17 @@
+# cppcheck suppressions for scripts/lint.sh (one reason per entry; format  id:path-glob ). Keep this list short and re-read it on every cppcheck upgrade.
+# C-style casts of opaque ESP-IDF/lwIP handles (httpd_req_t from void*, esp_lcd_spi_bus_handle_t from SPI2_HOST per IDF's own examples):
+# style noise, the casts are the documented idiom and clang-tidy/gcc -Wcast-align find nothing behind them.
+dangerousTypeCast:port/main/web_idf.cpp
+dangerousTypeCast:port/main/tft_idf.cpp
+# Conn::buf is a receive scratch buffer, pos == len == 0 means "empty": never read before recv() fills it. Conn is only new'd and held by
+# pointer (WiFiClient::c_), never copied, so the rule-of-three warnings do not apply.
+uninitMemberVarNoCtor:sim/shim/HttpClient.cpp
+noCopyConstructor:sim/shim/HttpClient.cpp
+noOperatorEq:sim/shim/HttpClient.cpp
+# Route is only ever built with a braced initialiser Route{uri, method, fn}; ESP8266WebServer is a single global in the simulator.
+uninitMemberVarNoCtor:sim/shim/ESP8266WebServer.h
+noCopyConstructor:sim/shim/WebServer.cpp
+noOperatorEq:sim/shim/WebServer.cpp
+publicAllocationError:sim/shim/WebServer.cpp
+# tft_core.cpp pushImage: row[] is filled for x < sw (sw >= 1 checked above) before pushPixels reads sw entries: false positive.
+uninitvar:sim/shim/tft_core.cpp

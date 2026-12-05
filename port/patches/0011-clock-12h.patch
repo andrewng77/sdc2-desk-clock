@@ -1,0 +1,356 @@
+12 h clock mode (default) with AM / PM, switchable to 24 h: GET/POST /api/clock {"h12":bool}. New lib/model/clock12.{h,cpp} (mode flag, hour mapping, formatting);
+the library starts in 24 h (upstream's host tests rely on it), the port sets the real default at boot and stores changes in NVS "h12" (platform_idf.cpp).
+Faces: hours 1-12 without a leading zero and a small AM / PM in each face's style; also the top-bar clock, the limit screen's "resets at", the meeting
+"At 2:00pm" and the forecast hint "rain 5pm". Durations stay durations.
+diff -ruN a/lib/model/clock12.cpp b/lib/model/clock12.cpp
+--- a/lib/model/clock12.cpp
++++ b/lib/model/clock12.cpp
+@@ -0,0 +1,25 @@
++#include "clock12.h"
++#include <stdio.h>
++#include <stdlib.h>
++
++static bool h12;
++void (*clock12Saver)(bool) = nullptr;
++
++bool clock12() { return h12; }
++void clock12Set(bool on) {
++    if (on == h12) return;
++    h12 = on;
++    if (clock12Saver) clock12Saver(on);
++}
++int hour12(int h) { return h % 12 ? h % 12 : 12; }
++const char *ampm(int h, bool lower) { return h >= 12 ? (lower ? "pm" : "PM") : (lower ? "am" : "AM"); }
++std::string fmtHm(int h, int m, int letters) {
++    char b[16];
++    if (h12) snprintf(b, sizeof b, "%d:%02d%.*s", hour12(h), m, letters, ampm(h, true));
++    else snprintf(b, sizeof b, "%02d:%02d", h, m);
++    return b;
++}
++std::string fmtHmStr(const std::string &hm) {
++    if (!h12 || hm.size() != 5 || hm[2] != ':') return hm;
++    return fmtHm(atoi(hm.c_str()), atoi(hm.c_str() + 3), 2);
++}
+diff -ruN a/lib/model/clock12.h b/lib/model/clock12.h
+--- a/lib/model/clock12.h
++++ b/lib/model/clock12.h
+@@ -0,0 +1,12 @@
++// 12 / 24 h display mode (port patch 0011). The library starts in 24 h, upstream's behaviour (upstream's host tests rely on it);
++// the port sets the real default (12 h) at boot, from NVS key "h12" (platform_idf.cpp) or in the simulator (sim/main.cpp).
++#pragma once
++#include <string>
++
++bool clock12();                       // true: 12 h with AM / PM
++void clock12Set(bool on);             // a change is passed to clock12Saver (the port stores it in NVS)
++extern void (*clock12Saver)(bool);
++int hour12(int h24);                  // 0 -> 12, 1..11 -> 1..11, 12 -> 12, 13..23 -> 1..11
++const char *ampm(int h24, bool lower); // "AM" / "PM" ("am" / "pm")
++std::string fmtHm(int h24, int min, int letters);  // 12 h: "2:05" + 0..2 letters of "pm" ("2:05p", "2:05pm"); 24 h: "14:05"
++std::string fmtHmStr(const std::string &hm);       // "HH:MM" from the host program -> fmtHm(..., 2); anything else unchanged
+diff -ruN a/lib/model/info.cpp b/lib/model/info.cpp
+--- a/lib/model/info.cpp
++++ b/lib/model/info.cpp
+@@ -1,4 +1,5 @@
+ #include "info.h"
++#include "clock12.h"
+ #include <cmath>
+ #include <cstring>
+ #include <cstdio>
+@@ -116,7 +117,10 @@
+     msgFor_ = forMs;
+ }
+ 
+-std::string forecastHour(int hour) { return std::to_string(hour) + (lang() == Lang::En ? "h" : ""); }
++std::string forecastHour(int hour) {
++    if (lang() != Lang::En) return std::to_string(hour);
++    return clock12() ? std::to_string(hour12(hour)) + ampm(hour, true) : std::to_string(hour) + "h";  // "5pm" / "17h"
++}
+ 
+ Weather precipOf(int id) {
+     int g = id / 100;
+@@ -364,7 +368,7 @@
+             return c;
+         }
+         uint32_t ahead = m->start - epoch;
+-        c.line1 = ahead <= 3600 ? std::string(tr(T_IN_TIME)) + " " + minutes(ahead) : std::string(tr(T_AT)) + " " + m->hm;
++        c.line1 = ahead <= 3600 ? std::string(tr(T_IN_TIME)) + " " + minutes(ahead) : std::string(tr(T_AT)) + " " + fmtHmStr(m->hm);
+         if (ahead <= uint32_t(SOON_MIN) * 60) {  // soon: pinned
+             c.tone = 3;
+             return c;
+@@ -394,8 +398,9 @@
+                   precipOf(wx_.id) != fcKind_;  // not "rain at" while it already rains
+         if (fc) {  // keep "feels", drop the wind: "feels +1° · rain at 18:00"; with a humidity "feels" makes room: "78% · rain at 18:00"
+             std::string lead = wx_.humidity >= 0 ? std::to_string(wx_.humidity) + "%" : std::string(tr(T_FEELS_SHORT)) + " " + deg(wx_.feels);
+-            w.line2 = lead + " · " +
+-                      tr(fcKind_ == Weather::Snow ? T_FC_SNOW : fcKind_ == Weather::Storm ? T_FC_STORM : T_FC_RAIN) + forecastHour(fcHour_);
++            std::string hr = forecastHour(fcHour_);
++            if (wx_.humidity < 0 && hr.back() == 'm' && (wx_.feels >= 10 || wx_.feels <= -10)) hr.pop_back();  // 12 h: "5p": "feels +29° · storm 12pm" is 147 px, the card 142
++            w.line2 = lead + " · " + tr(fcKind_ == Weather::Snow ? T_FC_SNOW : fcKind_ == Weather::Storm ? T_FC_STORM : T_FC_RAIN) + hr;
+         }
+         return w;
+     }
+diff -ruN a/src/api.cpp b/src/api.cpp
+--- a/src/api.cpp
++++ b/src/api.cpp
+@@ -4,12 +4,14 @@
+ #include <ESP8266WiFi.h>
+ #include <time.h>
+ #include <sys/time.h>
++#include "clock12.h"
+ #include "config.h"
+ #include "device.h"
+ #include "fetch.h"
+ #include "webui.h"
+ #include "scenetitles.h"
+ #include "scene.h"
++#include "screens.h"
+ #include "text.h"
+ #include "net.h"
+ #include "portal.h"
+@@ -265,6 +267,19 @@
+     srv->send(200, "application/json", deviceSettingsSaved() ? "{\"ok\":true}" : "{\"ok\":true,\"saved\":false}");
+ }
+ 
++// GET /api/clock -> {"h12":true|false}; POST {"h12":bool}: 12 h with AM / PM (default) or 24 h. The port keeps it in NVS (clock12Saver).
++static String h12Json() { return clock12() ? "{\"h12\":true}" : "{\"h12\":false}"; }
++static void handleClockGet() { srv->send(200, "application/json", h12Json()); }
++static void handleClock() {
++    if (!authorized()) return;
++    JsonDocument doc;
++    if (!parseBody(doc)) return;
++    if (!doc["h12"].is<bool>()) { srv->send(400, "application/json", "{\"error\":\"h12\"}"); return; }
++    clock12Set(doc["h12"].as<bool>());
++    screensRedraw();
++    srv->send(200, "application/json", h12Json());
++}
++
+ // `claude-clock say "Build done" ["detail"] [--for 2m]`: {"text":..., "detail":..., "for": seconds}; "" clears.
+ static void handleSay() {
+     if (!authorized()) return;
+@@ -341,6 +356,8 @@
+     });
+     server.on("/api/scenes", HTTP_GET, handleScenes);
+     server.on("/api/say", HTTP_POST, handleSay);
++    server.on("/api/clock", HTTP_GET, handleClockGet);
++    server.on("/api/clock", HTTP_POST, handleClock);
+     server.on("/api/preview-scene", HTTP_POST, []() {  // ?name=easter  or  ?all=1 (every idle scene in turn)
+         if (!authorized()) return;
+         bool ok = srv->hasArg("all") ? screensPreviewScene(nullptr) : screensPreviewScene(srv->arg("name").c_str());
+diff -ruN a/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp
++++ b/src/screens.cpp
+@@ -2,6 +2,7 @@
+ #include <ESP8266WiFi.h>
+ #include "device.h"
+ #include "i18n.h"
++#include "clock12.h"
+ #include "config.h"
+ #include "fonts.h"
+ #include "panel.h"
+@@ -78,12 +79,13 @@
+     else snprintf(b, sizeof b, "%lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
+     return b;
+ }
+-static String hhmm(const LocalTime &lt) {
++static String hhmm(const LocalTime &lt, int letters = 0) {  // 12 h: "2:05" (+ "p"), 24 h: "14:05"
+     if (!lt.synced) return "--:--";
+-    char b[6];
+-    snprintf(b, sizeof b, "%02d:%02d", lt.hour, lt.min);
+-    return b;
++    return fmtHm(lt.hour, lt.min, letters).c_str();
+ }
++static int dispHour(const LocalTime &lt) { return clock12() ? hour12(lt.hour) : lt.hour; }
++// 12 h: a small AM / PM in the face's own corner, baseline at base (F_LIM: the big fonts have digits only)
++static void ampmMark(const LocalTime &lt, int x, int base, uint16_t fg) { text(F_LIM, ampm(lt.hour, false), x, base, fg, col::BG, L_BASELINE, false); }
+ static String dateShort(const LocalTime &lt) { return String(::dateShort(lt.wday, lt.day, lt.month).c_str()); }  // "THU 26 NOV" / "ЧТ 26.11"
+ static String diag(const NetInfo &net) {
+     if (net.connected) return "NTP…";
+@@ -100,7 +102,7 @@
+ static void topBar(const Model &m, const View &v, const LocalTime &lt, const NetInfo &net) {
+     bool dateLeft = v.screen == Screen::Clock || v.screen == Screen::LimitReached || v.screen == Screen::MacSilent;
+     // big time on the clock screens -> date only; work screens have no big time -> time and date
+-    String left = !lt.synced ? diag(net) : (dateLeft ? dateShort(lt) : hhmm(lt) + "  " + dateShort(lt));
++    String left = !lt.synced ? diag(net) : (dateLeft ? dateShort(lt) : hhmm(lt, 1) + "  " + dateShort(lt));
+     uint16_t rc = col::INK;
+     int total = int(m.count()), busy = int(m.busyCount());
+     if (isWorkScreen(v.screen) || v.screen == Screen::Multi) {
+@@ -125,6 +127,7 @@
+         mark = col::DIM;
+         markText = safeBoot ? "safe" : "?";
+     }
++    if (mark && lt.synced && !dateLeft) left = hhmm(lt) + "  " + dateShort(lt);  // 12 h: no "p" next to a pill (the row is full)
+     String key = left + "|" + busy + "/" + total + "|" + String(rc) + "|" + mark + markText;
+     if (key == lastTopL) return;
+     lastTopL = key;
+@@ -301,6 +304,7 @@
+ static_assert(PIX_W <= lay::CR - lay::CL && 7 * PIX <= lay::STAGE_Y - lay::TIME_CLEAR_TOP, "pixel face fits");
+ 
+ static void pixelDigit(int d, int x, int y, uint16_t c) {
++    if (d > 9) return;  // blank (12 h: no leading zero)
+     for (int r = 0; r < 7; r++) {
+         uint8_t bits = pgm_read_byte(&PIX_DIGITS[d][r]);
+         for (int k = 0; k < 5; k++)
+@@ -309,8 +313,9 @@
+ }
+ 
+ static void pixelTime(const LocalTime &lt, int y) {
+-    int x = lay::CX - PIX_W / 2;
+-    int dg[4] = {lt.hour / 10, lt.hour % 10, lt.min / 10, lt.min % 10};
++    bool p = clock12();
++    int x = lay::CX - PIX_W / 2 - (p ? 9 : 0), h = dispHour(lt);
++    int dg[4] = {p && h < 10 ? 10 : h / 10, h % 10, lt.min / 10, lt.min % 10};
+     for (int i = 0; i < 4; i++) {
+         pixelDigit(dg[i], x, y, col::CLAY);
+         x += 5 * PIX + (i == 1 ? 0 : PIX_GAP);
+@@ -320,6 +325,7 @@
+             x += PIX_COLON;
+         }
+     }
++    if (p) ampmMark(lt, x + 2, y + 41, col::CLAY);
+ }
+ 
+ // Minimal face: "HH" and "MM" right / left of a colon that blinks every second (drawn alone between minutes).
+@@ -328,14 +334,14 @@
+     int on = (now / 1000) % 2;
+     if (on == shown && !force) return;
+     shown = on;
+-    int cw = textWidth(F_BIG, ":");
+-    tft.fillRect(lay::CX - cw / 2, lay::TIME_Y + 14, cw, lay::STAGE_Y - lay::TIME_Y - 14, col::BG);  // the whole glyph
+-    if (on) text(F_BIG, ":", lay::CX, lay::TIME_Y + 14, col::MUTED, col::BG, TC_DATUM, false);
++    int cw = textWidth(F_BIG, ":"), cx = lay::CX + (clock12() ? -9 : 0);  // 12 h: the group makes room for AM / PM
++    tft.fillRect(cx - cw / 2, lay::TIME_Y + 14, cw, lay::STAGE_Y - lay::TIME_Y - 14, col::BG);  // the whole glyph
++    if (on) text(F_BIG, ":", cx, lay::TIME_Y + 14, col::MUTED, col::BG, TC_DATUM, false);
+ }
+ 
+ // 3 segment: LCD digits, unlit segments faintly visible.
+ static void segDigit(int d, int x, int y, uint16_t on, uint16_t off) {
+-    static const uint8_t M[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};  // bits a..g
++    static const uint8_t M[11] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0};  // bits a..g; 10 = blank
+     const int w = 30, h = 46, t = 6;
+     const int R[7][4] = {{x + t, y, w - 2 * t, t},         {x + w - t, y + t, t, h / 2 - t}, {x + w - t, y + h / 2, t, h / 2 - t},
+                          {x + t, y + h - t, w - 2 * t, t}, {x, y + h / 2, t, h / 2 - t},     {x, y + t, t, h / 2 - t},
+@@ -345,55 +351,71 @@
+ 
+ static void segmentTime(const LocalTime &lt) {
+     const uint16_t on = col::AMBER, off = rgb565(0x1C, 0x14, 0x08);
+-    int dg[4] = {lt.hour / 10, lt.hour % 10, lt.min / 10, lt.min % 10}, x = lay::CX - 82;
++    bool p = clock12();
++    int h = dispHour(lt), sh = p ? -6 : 0, dg[4] = {p && h < 10 ? 10 : h / 10, h % 10, lt.min / 10, lt.min % 10}, x = lay::CX - 82 + sh;
+     for (int i = 0; i < 4; i++) { segDigit(dg[i], x, 30, on, off); x += 36 + (i == 1 ? 14 : 0); }
+-    tft.fillRect(lay::CX - 3, 42, 6, 6, on);
+-    tft.fillRect(lay::CX - 3, 60, 6, 6, on);
++    tft.fillRect(lay::CX - 3 + sh, 42, 6, 6, on);
++    tft.fillRect(lay::CX - 3 + sh, 60, 6, 6, on);
++    if (p) ampmMark(lt, x + 2, 76, on);
+ }
+ 
+ // 4 flip: two dark cards with a split line, like a desk flip clock.
+ static void flipTime(const LocalTime &lt) {
+     char b[3];
++    bool p = clock12();
++    int hw = p ? 36 : 40;  // 12 h: slimmer cards, shifted left, make room for AM / PM
+     for (int i = 0; i < 2; i++) {
+-        int cx = i ? lay::CX + 42 : lay::CX - 42;
+-        tft.fillSmoothRoundRect(cx - 40, 28, 80, 48, 8, col::TRACK, col::BG);
+-        snprintf(b, sizeof b, "%02d", i ? lt.min : lt.hour);
++        int cx = p ? (i ? lay::CX + 28 : lay::CX - 48) : (i ? lay::CX + 42 : lay::CX - 42);
++        tft.fillSmoothRoundRect(cx - hw, 28, 2 * hw, 48, 8, col::TRACK, col::BG);
++        snprintf(b, sizeof b, i || !p ? "%02d" : "%d", i ? lt.min : dispHour(lt));
+         text(F_BIG, b, cx, 52, col::INK, col::TRACK, MC_DATUM, false);
+-        tft.fillRect(cx - 40, 51, 80, 2, col::BG);
++        tft.fillRect(cx - hw, 51, 2 * hw, 2, col::BG);
+     }
++    if (p) ampmMark(lt, 189, 69, col::MUTED);
+ }
+ 
+ // 6 binary: BCD dots (hour tens 2, hour ones 4, minute tens 3, minute ones 4), the time small underneath.
+ static void binaryTime(const LocalTime &lt) {
+-    const int v[4] = {lt.hour / 10, lt.hour % 10, lt.min / 10, lt.min % 10}, bits[4] = {2, 4, 3, 4};
++    const int h = dispHour(lt), v[4] = {h / 10, h % 10, lt.min / 10, lt.min % 10}, bits[4] = {2, 4, 3, 4};
+     for (int i = 0; i < 4; i++) {
+         int cx = 60 + i * 34 + (i > 1 ? 12 : 0);
+         for (int b = 0; b < bits[i]; b++)
+             tft.fillSmoothCircle(cx, 66 - b * 11, 4, (v[i] >> b & 1) ? col::CLAY : rgb565(0x2A, 0x20, 0x18), col::BG);
+     }
++    if (clock12()) tft.fillSmoothCircle(207, 66, 4, lt.hour >= 12 ? col::CLAY : rgb565(0x2A, 0x20, 0x18), col::BG);  // PM dot
+     text(F_S3, hhmm(lt), lay::CX, 78, col::MUTED, col::BG, BC_DATUM, false);
+ }
+ 
+ // 1 minimal / 5 terminal: something blinks every second between minute redraws (colon / cursor).
++static int curX = 34 + 29 * 5 + 4, curW = 16;  // 12 h: after "AM", narrower
+ static void terminalCursor(uint32_t now, bool force) {
+     static int shown = -1;
+     int on = (now / 1000) % 2;
+     if (on == shown && !force) return;
+     shown = on;
+-    int x = 34 + textWidth(F_BIG, "00:00") + 4;
+-    tft.fillRect(x, 44, 16, 30, on ? col::CLAY : col::BG);
++    tft.fillRect(curX, 44, curW, 30, on ? col::CLAY : col::BG);
+ }
+ 
+ static void terminalTime(const LocalTime &lt, uint32_t now) {
+-    text(F_LIM, "$ date +%H:%M", 34, 40, col::MUTED, col::BG, BL_DATUM, false);
+-    text(F_BIG, hhmm(lt), 34, 76, col::INK, col::BG, BL_DATUM, false);
++    bool p = clock12();
++    int x = p ? 30 : 34;
++    String t = hhmm(lt);
++    text(F_LIM, p ? "$ date +%I:%M" : "$ date +%H:%M", x, 40, col::MUTED, col::BG, BL_DATUM, false);
++    text(F_BIG, t, x, 76, col::INK, col::BG, BL_DATUM, false);
++    curX = x + textWidth(F_BIG, t) + 4;
++    curW = 16;
++    if (p) {  // "2:05 PM": the letters in F_LIM (the big font has digits only), then a slimmer cursor
++        ampmMark(lt, curX - 1, 61, col::MUTED);
++        curX += 19;
++        curW = 10;
++    }
+     terminalCursor(now, true);
+ }
+ 
+ static void drawClockTime(const LocalTime &lt, uint32_t now, bool sleep) {
+     int key = lt.synced ? lt.hour * 60 + lt.min : -int(now / 5000);  // unsynced: refresh diag every 5 s
+     int face = lt.synced && !sleep ? deviceFace() : 0;
+-    key = key * 8 + face;  // a new face redraws at once
++    key = (key * 2 + clock12()) * 8 + face;  // a new face / mode redraws at once
+     if (key == lastMinuteKey) {
+         if (face == 1) minimalColon(now, false);
+         if (face == 5) terminalCursor(now, false);
+@@ -403,6 +425,7 @@
+     if (sleep) {
+         tft.fillRect(lay::CL - 2, lay::SLEEP_CLEAR_TOP, lay::CR - lay::CL + 4, lay::SLEEP_CLEAR_BOTTOM - lay::SLEEP_CLEAR_TOP, TFT_BLACK);
+         text(F_TIME_S, hhmm(lt), lay::CX, lay::SLEEP_TIME_Y, col::SLEEP_INK, TFT_BLACK, TC_DATUM, false);
++        if (lt.synced && clock12()) text(F_LIM, ampm(lt.hour, false), lay::CX, 115, col::SLEEP_INK, TFT_BLACK, C_BASELINE, false);
+         if (lt.synced) text(F_TOP, dateShort(lt), lay::CX, lay::SLEEP_DATE_Y, col::SLEEP_INK, TFT_BLACK, TC_DATUM, false);
+     } else {
+         tft.fillRect(lay::CL, lay::TIME_CLEAR_TOP, lay::CR - lay::CL, lay::STAGE_Y - lay::TIME_CLEAR_TOP, col::BG);
+@@ -418,12 +441,19 @@
+             binaryTime(lt);
+         } else if (face == 1) {
+             char hh[3], mm[3];
+-            snprintf(hh, sizeof hh, "%02d", lt.hour);
++            snprintf(hh, sizeof hh, clock12() ? "%d" : "%02d", dispHour(lt));
+             snprintf(mm, sizeof mm, "%02d", lt.min);
+             int half = textWidth(F_BIG, ":") / 2 + 2;
+-            text(F_BIG, hh, lay::CX - half, lay::TIME_Y + 14, col::INK, col::BG, TR_DATUM, false);
+-            text(F_BIG, mm, lay::CX + half, lay::TIME_Y + 14, col::INK, col::BG, TL_DATUM, false);
++            int dx = clock12() ? -9 : 0;
++            text(F_BIG, hh, lay::CX + dx - half, lay::TIME_Y + 14, col::INK, col::BG, TR_DATUM, false);
++            text(F_BIG, mm, lay::CX + dx + half, lay::TIME_Y + 14, col::INK, col::BG, TL_DATUM, false);
++            if (clock12()) ampmMark(lt, lay::CX + dx + half + 2 * 29 + 3, lay::TIME_Y + 14 + 49, col::MUTED);
+             minimalColon(now, true);
++        } else if (clock12() && lt.synced) {  // 60 px digits would leave no room for AM / PM: 48 px, the marker at the baseline's end
++            String t = hhmm(lt);
++            int x = lay::CX - (textWidth(F_BIG, t) + 19) / 2;
++            text(F_BIG, t, x, 22, col::INK, col::BG, TL_DATUM, false);
++            ampmMark(lt, x + textWidth(F_BIG, t) + 3, 71, col::MUTED);
+         } else {
+             text(F_TIME_S, hhmm(lt), lay::CX, lay::TIME_Y, col::INK, col::BG, TC_DATUM, false);
+         }
+@@ -442,7 +472,7 @@
+     struct tm tmv;
+     localtime_r(&r, &tmv);
+     char rb[48];
+-    snprintf(rb, sizeof rb, "%s%02d:%02d", tr(T_RESETS_AT), tmv.tm_hour, tmv.tm_min);
++    snprintf(rb, sizeof rb, "%s%s", tr(T_RESETS_AT), fmtHm(tmv.tm_hour, tmv.tm_min, 2).c_str());
+     line(2, lay::DETAIL_Y, 20, F_S3, l.resetsAt ? String(rb) : String(""), col::INK);
+     (void)lt;
+ }

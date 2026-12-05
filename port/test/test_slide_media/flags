@@ -1,0 +1,1 @@
+-I@ROOT@/port/slide -I@ROOT@/port/third_party/littlefs -I@ROOT@/port/third_party/tjpgd -I@ROOT@/port/third_party/AnimatedGIF -w -fno-sanitize=alignment

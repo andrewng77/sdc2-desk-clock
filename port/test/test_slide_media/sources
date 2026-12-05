@@ -1,0 +1,6 @@
+port/slide/slide_policy.cpp
+port/slide/slide_fs.cpp
+port/slide/slide_dec.cpp
+port/third_party/AnimatedGIF/AnimatedGIF.cpp
+sim/shim/tft_core.cpp
+sim/shim/tft_sim.cpp

@@ -1,0 +1,88 @@
+--- a/lib/model/info.h
++++ b/lib/model/info.h
+@@ -4,6 +4,7 @@
+ #include <stdint.h>
+ #include <string>
+ #include "scene.h"
++#include "forecast.h"
+ 
+ // Alert: on, level unknown (ubilling). From alerts.in.ua (via the computer): Drone / Missile (whole oblast), Partial
+ // (only some districts / hromadas), Threat (yellow level: a possible alert, not an alert yet).
+@@ -75,6 +76,10 @@
+     void onAlert(bool active, uint32_t now, uint32_t sinceEpoch = 0);  // ubilling answer; sinceEpoch: when it began (source)
+     // Next precipitation within the forecast (Unknown: dry ahead); hm = its local start time "18:00".
+     void onForecast(Weather kind, uint32_t atEpoch, const std::string &hm, uint32_t now);
++    // Next days (min / max / condition), one card each after the weather card while fresher than FC_DAYS_FRESH_MS.
++    static constexpr uint32_t FC_DAYS_FRESH_MS = 6u * 3600000u;
++    void onForecastDays(const FcDay *d, int n, uint32_t now);
++    void forecastDaysOff() { nFcDays_ = 0; }
+     void onAlertLevel(AlertLevel l, uint32_t now);        // from the Mac (alerts.in.ua): wins while fresh
+     // "Today with Claude" (dayKey = month * 32 + day; a new day starts from zero). onBusy is called about once a
+     // second: the time since the previous call counts when Claude was busy (gaps over a minute do not count).
+@@ -116,6 +121,9 @@
+     WeatherNow wx_;
+     Weather fcKind_ = Weather::Unknown;
+     uint32_t fcAt_ = 0, fcRx_ = 0;
++    FcDay fcDays_[FC_DAYS];
++    uint8_t nFcDays_ = 0;
++    uint32_t fcDaysAt_ = 0;
+     int fcHour_ = -1;
+     uint32_t wxAt_ = 0, ubAt_ = 0, macAt_ = 0, since_ = 0, endedAt_ = 0;
+     uint32_t srcSince_ = 0;  // alert start by the source (epoch), 0 unknown
+--- a/lib/model/info.cpp
++++ b/lib/model/info.cpp
+@@ -128,6 +128,23 @@
+     fcHour_ = hm.size() >= 2 ? atoi(hm.c_str()) : -1;
+ }
+ 
++void Info::onForecastDays(const FcDay *d, int n, uint32_t now) {
++    nFcDays_ = uint8_t(n < 0 ? 0 : n > FC_DAYS ? FC_DAYS : n);
++    for (int i = 0; i < nFcDays_; i++) fcDays_[i] = d[i];
++    fcDaysAt_ = now;
++}
++
++static InfoIcon fcIcon(const FcDay &d) {
++    switch (d.cls) {
++        case FcCls::Storm: return InfoIcon::Storm;
++        case FcCls::Snow: return InfoIcon::Snow;
++        case FcCls::Rain: case FcCls::Drizzle: return InfoIcon::Rain;
++        case FcCls::Clouds: return d.id == 801 || d.id == 802 ? InfoIcon::SunCloud : InfoIcon::Cloud;
++        case FcCls::Clear: return InfoIcon::Sun;
++        default: return InfoIcon::None;
++    }
++}
++
+ std::string weatherText(const WeatherNow &w) {
+     int g = w.id / 100;
+     Txt t = g == 2 ? T_W_STORM : g == 3 ? T_W_DRIZZLE : g == 5 ? T_W_RAIN : g == 6 ? T_W_SNOW : g == 7 ? T_W_FOG
+@@ -350,7 +367,12 @@
+          today = day_ == dayKey && (answers_ > 0 || commits_ > 0 || busyMs_ >= 60000);
+     WeekLog::Sum ws = week_.lastWeek(dayNum_);
+     bool week = wday_ == 1 && dayNum_ >= 0 && (ws.answers > 0 || ws.busyMin > 0);  // Mondays only
+-    c.items = uint8_t(wx + meet + today + week);
++    int fc0 = 0, nfc = 0;  // forecast days still to come (a day that has passed drops out before the next fetch)
++    if (nFcDays_ && now - fcDaysAt_ < FC_DAYS_FRESH_MS) {
++        while (fc0 < nFcDays_ && dayNum_ >= 0 && fcDays_[fc0].day < dayNum_) fc0++;
++        nfc = nFcDays_ - fc0;
++    }
++    c.items = uint8_t(wx + nfc + meet + today + week);
+     if (!c.items) return Card{};
+     c.index = uint8_t((now / CARD_STEP_MS) % c.items);
+     int k = c.index;
+@@ -368,6 +390,16 @@
+                       tr(fcKind_ == Weather::Snow ? T_FC_SNOW : fcKind_ == Weather::Storm ? T_FC_STORM : T_FC_RAIN) + forecastHour(fcHour_);
+         return w;
+     }
++    if (k >= 0 && k < nfc) {  // "Sat 31°/26°" / "rain"
++        Card f;
++        f.items = c.items;
++        f.index = c.index;
++        f.icon = fcIcon(fcDays_[fc0 + k]);
++        f.line1 = fcLabel(fcDays_[fc0 + k]);
++        f.line2 = fcWord(fcDays_[fc0 + k]);
++        return f;
++    }
++    k -= nfc;
+     if (meet && k-- == 0) return c;
+     if (today) k--;
+     if (week && k == 0) {

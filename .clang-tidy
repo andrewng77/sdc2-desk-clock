@@ -1,0 +1,56 @@
+# Curated clang-tidy set for OUR code (port/main, port/weather, port/sg, sim/shim, sim). Upstream is not linted with this.
+# Each exclusion below has a one-line reason. Report-only: findings are ranked by hand in LINT-REPORT.md; the gate does not fail on them.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  performance-*,
+  concurrency-*,
+  misc-*,
+  readability-misleading-indentation,
+  readability-non-const-parameter,
+  readability-container-size-empty,
+  readability-string-compare,
+  readability-redundant-control-flow,
+  readability-redundant-declaration,
+  readability-inconsistent-declaration-parameter-name,
+  readability-simplify-boolean-expr,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
+  -bugprone-narrowing-conversions,
+  -bugprone-switch-missing-default-case,
+  -bugprone-signed-bitwise,
+  -misc-explicit-constructor,
+  -bugprone-macro-parentheses,
+  -bugprone-unsafe-functions,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
+  -cert-err58-cpp,
+  -misc-non-private-member-variables-in-classes,
+  -misc-no-recursion,
+  -misc-use-anonymous-namespace,
+  -misc-include-cleaner,
+  -misc-use-internal-linkage,
+  -misc-const-correctness,
+  -misc-unused-parameters,
+  -misc-definitions-in-headers
+# easily-swappable-parameters: every (int x, int y, ...) drawing call; no signal
+# reserved-identifier / cert-dcl37-c / cert-dcl51-cpp: the Arduino shims must define _FS_start, __wrap_setenv etc. by design
+# narrowing-conversions: duplicates -Wconversion in the host-build pass, which is easier to triage
+# signed-bitwise: every RGB565 pack/unpack (uint8_t promoted to int) in the display code; the values are non-negative by construction (68 hits, zero signal)
+# misc-explicit-constructor: the Arduino String/IPAddress shims need implicit conversions to stay source-compatible with upstream
+# switch-missing-default-case: enum switches are exhaustive and -Wswitch already guards them
+# macro-parentheses: upstream-style macros we mirror in the shim headers
+# bugprone-unsafe-functions / insecureAPI.DeprecatedOrUnsafeBufferHandling: demand Annex-K (memcpy_s/snprintf_s), which newlib lacks; bounded memcpy/snprintf are fine (strcpy is still flagged)
+# cert-err33-c: unchecked snprintf/memcpy results; thousands of hits on formatting calls, kept out of the gate (see LINT-REPORT for the safety files by hand)
+# cert-err58-cpp: static-initialiser exceptions; the firmware is built -fno-exceptions
+# misc-non-private-member-variables-in-classes / misc-no-recursion / misc-use-anonymous-namespace / misc-use-internal-linkage / misc-const-correctness: style, shims mirror Arduino public structs
+# misc-include-cleaner: wants every transitive include spelled out; shims intentionally aggregate headers
+# misc-unused-parameters: Arduino callback signatures are fixed
+# misc-definitions-in-headers: fmt2.h / forecast_stream.h are header-only by design (inline/static)
+HeaderFilterRegex: '.*/(port/(main|weather|sg)|sim/shim)/[^/]*\.(h|hpp)$'
+WarningsAsErrors: ''
+FormatStyle: none
