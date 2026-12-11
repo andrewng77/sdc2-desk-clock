@@ -24,7 +24,7 @@ idf_component_register(
          ${SIM}/shim/tft_core.cpp ${SIM}/shim/setup_stubs.cpp ${SIM}/shim/HttpClient.cpp ${WX}/forecast.cpp ${SLIDE_SRC} ${TP}/littlefs/lfs.c ${TP}/littlefs/lfs_util.c ${TP}/tjpgd/tjpgd.c ${TP}/AnimatedGIF/AnimatedGIF.cpp ${UP_SRC}
     INCLUDE_DIRS "rt" "." ${SIM}/shim ${WX} ${SL} ${TP}/littlefs ${TP}/tjpgd ${TP}/AnimatedGIF ${UP}/src ${UP}/lib/model ${UP}/include ${SIM}/third_party/ArduinoJson
     PRIV_REQUIRES esp_lcd esp_driver_spi esp_driver_ledc esp_driver_gpio esp_wifi esp_netif esp_event esp_http_server esp_timer app_update spi_flash esp_partition esp_system nvs_flash lwip esp_app_format esp_hw_support heap)
-target_compile_definitions(${COMPONENT_LIB} PRIVATE ARDUINO=10607 SMOOTH_FONT=1 DESKCLOCK_IDF=1 "FW_VERSION=\"0.7\"")
+target_compile_definitions(${COMPONENT_LIB} PRIVATE ARDUINO=10607 SMOOTH_FONT=1 DESKCLOCK_IDF=1 "FW_VERSION=\"0.12\"")
 # stage 2c slideshow: vendored littlefs (read-only: LFS_READONLY compiles every write/format/remove path out; no malloc), tjpgd and
 # AnimatedGIF from port/third_party, compiled without warnings like upstream (-fwrapv: corrupt JPEG data may overflow its IDCT arithmetic)
 set_source_files_properties(${TP}/littlefs/lfs.c ${TP}/littlefs/lfs_util.c PROPERTIES COMPILE_OPTIONS "-w"

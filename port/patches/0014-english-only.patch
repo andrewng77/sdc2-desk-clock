@@ -1,0 +1,204 @@
+English only: remove the Ukrainian text column (D5). D5 made the clock English-only and took the Cyrillic glyphs out of the fonts, but the
+image still carried every Ukrainian UI string that can never be drawn.
+  i18n.cpp         TEXTS(X) keeps only the English string, TABLE[] is one-dimensional, DUK[] weekday names are gone. The language API stays so a
+                   stored lang=uk (set before patch 0012 removed the page control) and a settings POST with lang=uk still decode and apply:
+                   `cur` is a const En and is the single choke point -- setLang() is a no-op, lang() is always En, parseLang() accepts "en"
+                   and "uk" and returns En, langCode() is "en". Every `== Lang::Uk` branch elsewhere is dead, and nothing indexes the table by
+                   language, so "uk" renders English: never blank, never an out-of-range read.
+  scenetitles.cpp  TITLES[] rows are "name|English" and the parser no longer needs a second '|' (it returns the rest of the line).
+Deliberately NOT touched: sceneCaption() (the sg-* captions are English text in the scene's caption field and rely on its ASCII fallback),
+scenes_a/b/c.cpp, info.cpp and webui.cpp (the oblast list and " область" are alert-feed keys, not translations).
+upstream's tests assert the Ukrainian text; they are amended in 0015-tests-english-only.patch.
+diff -ruN a/lib/model/i18n.cpp b/lib/model/i18n.cpp
+--- a/lib/model/i18n.cpp	2026-12-10 17:59:36.627065933 +0800
++++ b/lib/model/i18n.cpp	2026-12-10 17:59:36.671065713 +0800
+@@ -3,54 +3,56 @@
+ #include <cstring>
+ #include "pgm.h"
+ 
+-static Lang cur = Lang::En;
+-void setLang(Lang l) { cur = l; }
++// English only (D5: the fonts have no Cyrillic). The Ukrainian column is gone; the language API stays so stored settings and the
++// settings POST keep working: "uk" is still a valid code but selects English, so nothing renders blank or as garbage.
++static const Lang cur = Lang::En;  // the one choke point: whatever is stored or posted, the language is English
++void setLang(Lang) {}
+ Lang lang() { return cur; }
+ bool parseLang(const std::string &c, Lang &out) {
+-    if (c == "en") { out = Lang::En; return true; }
+-    if (c == "uk") { out = Lang::Uk; return true; }
+-    return false;
++    if (c != "en" && c != "uk") return false;
++    out = Lang::En;
++    return true;
+ }
+-const char *langCode(Lang l) { return l == Lang::Uk ? "uk" : "en"; }
++const char *langCode(Lang) { return "en"; }
+ 
+-// X-macro: id, English, Ukrainian
++// X-macro: id, English
+ #define TEXTS(X) \
+-    X(T_V_RUN, "Running", "Виконує") X(T_V_CALL, "Calling", "Викликає") X(T_V_EDIT, "Editing", "Редагує") X(T_V_READ, "Reading", "Читає") \
+-    X(T_V_DELEGATE, "Delegating", "Делегує") X(T_V_SEARCH, "Searching", "Шукає") X(T_V_WORK, "Working", "Працює") \
+-    X(T_V_THINK, "Thinking", "Думає") X(T_V_COMPACT, "Compacting", "Стискає") \
+-    X(T_AGENT1, " agent", " агент") X(T_AGENTS, " agents", " агенти") X(T_CONTEXT, "context", "контекст") X(T_COMPACT_SOON, "compact soon", "скоро стискання") X(T_FC_RAIN, "rain ", "дощ о ") X(T_FC_SNOW, "snow ", "сніг о ") X(T_FC_STORM, "storm ", "гроза о ") \
+-    X(T_V_ALLOW, "Allow?", "Дозвіл?") X(T_WAITING, "waiting ", "чекає ") X(T_V_YOURTURN, "Your turn", "Твоя черга") \
+-    X(T_V_ERROR, "Error", "Помилка") X(T_DONE, "Done", "Готово") X(T_IN, "in ", "за ") X(T_V_HELLO, "Hi!", "Привіт!") \
+-    X(T_LIMIT, "Limit", "Ліміт") X(T_RESETS_AT, "resets at ", "скидання о ") X(T_NO_WIFI, "No Wi-Fi", "Немає Wi-Fi") \
+-    X(T_SILENT, "Claude is quiet", "Claude мовчить") \
+-    X(T_BOOT_TIME, "Time", "Час") X(T_SYNCING, "Syncing time…", "Синхронізую час…") \
+-    X(T_CONNECTING, "Connecting · try ", "Підключаюсь · спроба ") \
+-    X(T_SETUP_TITLE, "WI-FI SETUP", "НАЛАШТУВАННЯ WI-FI") X(T_SCAN_HINT, "Scan with your phone camera", "Скануй камерою телефона") \
+-    X(T_CHANGE_WIFI, "Changing Wi-Fi", "Зміна мережі Wi-Fi") X(T_NO_LINK, "No connection to ", "Немає зв’язку з ") \
+-    X(T_FIRST_SETUP, "First setup", "Перше налаштування") \
+-    X(T_STEP1, "1  Scan the QR code", "1  Скануй QR камерою") X(T_STEP2, "2  Join the network", "2  Підключись до точки") \
+-    X(T_STEP3, "3  Pick your Wi-Fi", "3  Обери свою мережу") X(T_STEP3B, "    and enter the password", "    і введи пароль") \
+-    X(T_OR_OPEN, "or open 192.168.4.1", "або відкрий 192.168.4.1") X(T_CHECKING, "Checking network", "Перевіряю мережу") \
+-    X(T_WHY_FAIL, "Can't connect", "Не підключився") X(T_WHY_PASS, "Wrong password", "Невірний пароль") \
+-    X(T_WHY_NOSSID, "Network not found", "Мережі не видно") X(T_WHY_NOIP, "No IP address", "Немає адреси") \
+-    X(T_DHCP_HINT, "Router gave no IP address (DHCP)", "Роутер не видав IP-адресу (DHCP)") \
+-    X(T_TRY_AGAIN, "Try again on the phone", "Спробуй ще раз на телефоні") X(T_CONNECTED, "Connected", "Підключено") \
+-    X(T_NOT_SAVED, "Not saved: forgotten after restart", "Діє лише до перезапуску") \
+-    X(T_PAIR_TITLE, "PAIR A COMPUTER", "ПІДКЛЮЧЕННЯ КОМП’ЮТЕРА") X(T_PAIR_ENTER, "Type this code on your PC:", "Введи код на комп’ютері:") \
+-    X(T_PAIR_VALID, "The code works for 5 minutes", "Код діє 5 хвилин") \
+-    X(T_U_DAY, "d", "д") X(T_U_HOUR, "h", "г") X(T_U_MIN, "m", "хв") X(T_Q_OPEN, "\"", "«") X(T_Q_CLOSE, "\"", "»") \
+-    X(T_ALERT, "Air raid alert", "Тривога") X(T_ALERT_DRONE, "Drones", "Дрони") X(T_ALERT_MISSILE, "Missiles", "Ракети") X(T_ALERT_THREAT, "Threat", "Загроза") X(T_ALERT_PARTIAL, "Partial", "Частково") \
+-    X(T_TODAY, "Today", "Сьогодні") X(T_LAST_WEEK, "Week", "Тиждень") X(T_HOURS_SHORT, "h", " год") X(T_FEELS, "feels", "відчув.") X(T_FEELS_SHORT, "feels", "відч.") X(T_MPS, "m/s", "м/с") \
+-    X(T_ANSWERS, "ans.", "відп.") X(T_COMMIT1, "commit", "коміт") X(T_COMMIT2, "commits", "коміти") \
+-    X(T_COMMIT5, "commits", "комітів") X(T_MEETING, "Meeting", "Зустріч") X(T_NOW, "Now", "Зараз") \
+-    X(T_IN_TIME, "In", "Через") X(T_AT, "At", "О") X(T_LEFT, "left", "ще") X(T_W_CLEAR, "clear", "ясно") X(T_W_CLOUDS, "cloudy", "хмарно") \
+-    X(T_W_RAIN, "rain", "дощ") X(T_W_DRIZZLE, "drizzle", "мряка") X(T_W_SNOW, "snow", "сніг") \
+-    X(T_W_STORM, "storm", "гроза") X(T_W_FOG, "fog", "туман")
++    X(T_V_RUN, "Running") X(T_V_CALL, "Calling") X(T_V_EDIT, "Editing") X(T_V_READ, "Reading") \
++    X(T_V_DELEGATE, "Delegating") X(T_V_SEARCH, "Searching") X(T_V_WORK, "Working") \
++    X(T_V_THINK, "Thinking") X(T_V_COMPACT, "Compacting") \
++    X(T_AGENT1, " agent") X(T_AGENTS, " agents") X(T_CONTEXT, "context") X(T_COMPACT_SOON, "compact soon") X(T_FC_RAIN, "rain ") X(T_FC_SNOW, "snow ") X(T_FC_STORM, "storm ") \
++    X(T_V_ALLOW, "Allow?") X(T_WAITING, "waiting ") X(T_V_YOURTURN, "Your turn") \
++    X(T_V_ERROR, "Error") X(T_DONE, "Done") X(T_IN, "in ") X(T_V_HELLO, "Hi!") \
++    X(T_LIMIT, "Limit") X(T_RESETS_AT, "resets at ") X(T_NO_WIFI, "No Wi-Fi") \
++    X(T_SILENT, "Claude is quiet") \
++    X(T_BOOT_TIME, "Time") X(T_SYNCING, "Syncing time…") \
++    X(T_CONNECTING, "Connecting · try ") \
++    X(T_SETUP_TITLE, "WI-FI SETUP") X(T_SCAN_HINT, "Scan with your phone camera") \
++    X(T_CHANGE_WIFI, "Changing Wi-Fi") X(T_NO_LINK, "No connection to ") \
++    X(T_FIRST_SETUP, "First setup") \
++    X(T_STEP1, "1  Scan the QR code") X(T_STEP2, "2  Join the network") \
++    X(T_STEP3, "3  Pick your Wi-Fi") X(T_STEP3B, "    and enter the password") \
++    X(T_OR_OPEN, "or open 192.168.4.1") X(T_CHECKING, "Checking network") \
++    X(T_WHY_FAIL, "Can't connect") X(T_WHY_PASS, "Wrong password") \
++    X(T_WHY_NOSSID, "Network not found") X(T_WHY_NOIP, "No IP address") \
++    X(T_DHCP_HINT, "Router gave no IP address (DHCP)") \
++    X(T_TRY_AGAIN, "Try again on the phone") X(T_CONNECTED, "Connected") \
++    X(T_NOT_SAVED, "Not saved: forgotten after restart") \
++    X(T_PAIR_TITLE, "PAIR A COMPUTER") X(T_PAIR_ENTER, "Type this code on your PC:") \
++    X(T_PAIR_VALID, "The code works for 5 minutes") \
++    X(T_U_DAY, "d") X(T_U_HOUR, "h") X(T_U_MIN, "m") X(T_Q_OPEN, "\"") X(T_Q_CLOSE, "\"") \
++    X(T_ALERT, "Air raid alert") X(T_ALERT_DRONE, "Drones") X(T_ALERT_MISSILE, "Missiles") X(T_ALERT_THREAT, "Threat") X(T_ALERT_PARTIAL, "Partial") \
++    X(T_TODAY, "Today") X(T_LAST_WEEK, "Week") X(T_HOURS_SHORT, "h") X(T_FEELS, "feels") X(T_FEELS_SHORT, "feels") X(T_MPS, "m/s") \
++    X(T_ANSWERS, "ans.") X(T_COMMIT1, "commit") X(T_COMMIT2, "commits") \
++    X(T_COMMIT5, "commits") X(T_MEETING, "Meeting") X(T_NOW, "Now") \
++    X(T_IN_TIME, "In") X(T_AT, "At") X(T_LEFT, "left") X(T_W_CLEAR, "clear") X(T_W_CLOUDS, "cloudy") \
++    X(T_W_RAIN, "rain") X(T_W_DRIZZLE, "drizzle") X(T_W_SNOW, "snow") \
++    X(T_W_STORM, "storm") X(T_W_FOG, "fog")
+ 
+-#define DEF(id, en, uk) static const char id##_en[] PROGMEM = en; static const char id##_uk[] PROGMEM = uk;
++#define DEF(id, en) static const char id##_en[] PROGMEM = en;
+ TEXTS(DEF)
+-#define ROW(id, en, uk) {id##_en, id##_uk},
+-static const char *const TABLE[][2] PROGMEM = {TEXTS(ROW)};
++#define ROW(id, en) id##_en,
++static const char *const TABLE[] PROGMEM = {TEXTS(ROW)};
+ 
+ static char *ring() {  // 8 buffers: enough for any one line built from several texts
+     static char buf[8][72];
+@@ -67,16 +69,14 @@
+ 
+ const char *tr(Txt t) {
+     if (t >= T_COUNT) return "";
+-    return copyP(reinterpret_cast<const char *>(pgm_read_ptr(&TABLE[t][cur == Lang::Uk ? 1 : 0])));
++    return copyP(reinterpret_cast<const char *>(pgm_read_ptr(&TABLE[t])));
+ }
+ 
+ std::string dateShort(int wday, int day, int month) {
+     static const char *const DEN[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+-    static const char *const DUK[] = {"НД", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ"};
+     static const char *const MEN[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+     char b[24];
+-    if (cur == Lang::Uk) snprintf(b, sizeof b, "%s %02d.%02d", DUK[wday % 7], day, month);
+-    else snprintf(b, sizeof b, "%s %d %s", DEN[wday % 7], day, MEN[(month + 11) % 12]);
++    snprintf(b, sizeof b, "%s %d %s", DEN[wday % 7], day, MEN[(month + 11) % 12]);
+     return b;
+ }
+ 
+diff -ruN a/lib/model/scenetitles.cpp b/lib/model/scenetitles.cpp
+--- a/lib/model/scenetitles.cpp	2026-12-10 17:59:36.627065933 +0800
++++ b/lib/model/scenetitles.cpp	2026-12-10 17:59:36.675065693 +0800
+@@ -5,36 +5,26 @@
+ #include "scene.h"
+ #include "settings.h"
+ 
+-// Readable names of the idle scenes for the settings page: "name|English|Ukrainian\n" (flash only, no RAM).
++// Readable names of the idle scenes for the settings page: "name|English\n" (flash only, no RAM).
+ static const char TITLES[] PROGMEM =
+-    "coffee|Coffee|Кава\nbook|Reading a book|Читає книгу\nlaptop|Laptop|Ноутбук\nmeditation|Meditation|Медитація\n"
+-    "bubbles|Soap bubbles|Мильні бульбашки\nplane|Paper plane|Паперовий літачок\nrope|Jump rope|Скакалка\n"
+-    "juggle|Juggling|Жонглює\nwatering|Watering a plant|Поливає квітку\ncat|Cat|Кіт\nballoon|Balloon|Повітряна кулька\n"
+-    "shades|Sunglasses|Сонцезахисні окуляри\nguitar|Guitar|Гітара\nbutterfly|Butterfly|Метелик\nidea|Idea|Ідея\n"
+-    "ball|Ball|М'яч\nhide|Hide and seek|Хованки\nyoyo|Yo-yo|Йо-йо\ntetris|Falling blocks|Блоки, що падають\n"
+-    "fishing|Fishing|Риболовля\ntelescope|Telescope|Телескоп\neasel|Painting|Малює\ncastle|Sand castle|Замок з піску\n"
+-    "rubik|Puzzle cube|Кубик-головоломка\ndumbbells|Dumbbells|Гантелі\nheadphones|Headphones|Навушники\n"
+-    "tophat|Magic hat|Капелюх фокусника\nnewspaper|Newspaper|Газета\naquarium|Aquarium|Акваріум\n"
+-    "handheld|Handheld game|Портативна гра\nrocket|Rocket|Ракета\nselfie|Selfie|Селфі\ncatch-drop|Catching drops|Ловить краплі\n"
+-    "hammock|Hammock|Гамак\npicnic|Picnic|Пікнік\nsunbath|Sunbathing|Засмагає\nchess|Chess|Шахи\n"
+-    "ufo|UFO|НЛО\nasterisk|Asterisk|Зірочка\nguest|A guest|Гість\ndragon|Dragon|Дракон\nknock|Knock knock|Тук-тук\n"
+-    "glitch|Glitch|Глюк\nshooting-star|Shooting star|Падаюча зірка\n"
+-    "valentine|Valentine's Day|День закоханих\nmarch8|March 8|8 Березня\neaster|Easter|Великдень\n"
+-    "programmers|Programmers' Day|День програміста\nindependence|Independence Day|День Незалежності\n"
+-    "defenders|Defenders' Day|День захисників\nhalloween|Halloween|Гелловін\nbirthday|Birthday|День народження\n"
+-    "kyiv|Kyiv Day|День Києва\nunity|Unity Day|День Соборності\nflag-day|Flag Day|День Прапора\ncat-day|Cat Day|День кота\n"
+-    "clock-birthday|Clock's birthday|День народження годинника\napril1|April Fools' Day|1 квітня\n"
+-    "cosmos|Cosmonautics Day|День космонавтики\npi|Pi Day|День числа пі\nmay4|May the 4th|4 травня\n"
+-    "vyshyvanka|Vyshyvanka Day|День вишиванки\nconstitution|Constitution Day|День Конституції\n"
+-    "sept1|September 1|1 вересня\nnicholas|St Nicholas Day|День святого Миколая\nmothers|Mother's Day|День матері\n"
+-    "bored|Bored|Нудьгує\ngoodnight|Good night|На добраніч\nclosed|Week closed|Тиждень закрито\n"
+-    "all-clear|All clear|Відбій тривоги\nstorm|Thunderstorm|Гроза\nfog|Fog|Туман\nmeeting-now|In a meeting|На зустрічі\n"
+-    "rain|Rain|Дощ\nsnow|Snow|Сніг\nhot|Heat|Спека\nwind|Wind|Вітер\nmorning|Morning|Ранок\nlunch|Lunch|Обід\n"
+-    "evening|Evening|Вечір\nfriday|Friday|П'ятниця\nmonday|Monday|Понеділок\nlimit-reset|Limits reset|Ліміти оновились\n"
+-    "long-session|Long session|Довга сесія\nmeeting|Meeting soon|Скоро зустріч\nalert|Air-raid alert|Тривога\n"
+-    "sg-cny|Chinese New Year|Китайський Новий рік\nsg-puasa|Hari Raya Puasa|Харі Райя Пуаса\nsg-haji|Hari Raya Haji|Харі Райя Хаджі\n"
+-    "sg-vesak|Vesak Day|День Весак\nsg-national|Singapore National Day|День Сінгапуру\nsg-deepavali|Deepavali|Діпавалі\n"
+-    "sg-labour|Labour Day (SG)|День праці (Сінгапур)\n";
++    "coffee|Coffee\nbook|Reading a book\nlaptop|Laptop\nmeditation|Meditation\nbubbles|Soap bubbles\n"
++    "plane|Paper plane\nrope|Jump rope\njuggle|Juggling\nwatering|Watering a plant\ncat|Cat\nballoon|Balloon\n"
++    "shades|Sunglasses\nguitar|Guitar\nbutterfly|Butterfly\nidea|Idea\nball|Ball\nhide|Hide and seek\nyoyo|Yo-yo\n"
++    "tetris|Falling blocks\nfishing|Fishing\ntelescope|Telescope\neasel|Painting\ncastle|Sand castle\n"
++    "rubik|Puzzle cube\ndumbbells|Dumbbells\nheadphones|Headphones\ntophat|Magic hat\nnewspaper|Newspaper\n"
++    "aquarium|Aquarium\nhandheld|Handheld game\nrocket|Rocket\nselfie|Selfie\ncatch-drop|Catching drops\n"
++    "hammock|Hammock\npicnic|Picnic\nsunbath|Sunbathing\nchess|Chess\nufo|UFO\nasterisk|Asterisk\nguest|A guest\n"
++    "dragon|Dragon\nknock|Knock knock\nglitch|Glitch\nshooting-star|Shooting star\nvalentine|Valentine's Day\n"
++    "march8|March 8\neaster|Easter\nprogrammers|Programmers' Day\nindependence|Independence Day\n"
++    "defenders|Defenders' Day\nhalloween|Halloween\nbirthday|Birthday\nkyiv|Kyiv Day\nunity|Unity Day\n"
++    "flag-day|Flag Day\ncat-day|Cat Day\nclock-birthday|Clock's birthday\napril1|April Fools' Day\n"
++    "cosmos|Cosmonautics Day\npi|Pi Day\nmay4|May the 4th\nvyshyvanka|Vyshyvanka Day\nconstitution|Constitution Day\n"
++    "sept1|September 1\nnicholas|St Nicholas Day\nmothers|Mother's Day\nbored|Bored\ngoodnight|Good night\n"
++    "closed|Week closed\nall-clear|All clear\nstorm|Thunderstorm\nfog|Fog\nmeeting-now|In a meeting\nrain|Rain\n"
++    "snow|Snow\nhot|Heat\nwind|Wind\nmorning|Morning\nlunch|Lunch\nevening|Evening\nfriday|Friday\nmonday|Monday\n"
++    "limit-reset|Limits reset\nlong-session|Long session\nmeeting|Meeting soon\nalert|Air-raid alert\n"
++    "sg-cny|Chinese New Year\nsg-puasa|Hari Raya Puasa\nsg-haji|Hari Raya Haji\nsg-vesak|Vesak Day\n"
++    "sg-national|Singapore National Day\nsg-deepavali|Deepavali\nsg-labour|Labour Day (SG)\n";
+ 
+ std::string sceneTitle(const char *name) {
+     size_t n = strlen(name);
+@@ -47,10 +37,9 @@
+         line[i] = 0;
+         if (!c) return name;
+         p++;
+-        char *a = strchr(line, '|'), *b = a ? strchr(a + 1, '|') : nullptr;
+-        if (!a || !b || size_t(a - line) != n || strncmp(line, name, n)) continue;
+-        *b = 0;
+-        return lang() == Lang::Uk ? std::string(b + 1) : std::string(a + 1);
++        char *a = strchr(line, '|');
++        if (!a || size_t(a - line) != n || strncmp(line, name, n)) continue;
++        return std::string(a + 1);  // "name|English": the rest of the line
+     }
+ }
+ 

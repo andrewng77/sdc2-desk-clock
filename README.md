@@ -22,6 +22,43 @@ project has several ways back to the stock firmware (section 8), but if they all
 reflash the chip with a 3.3 V USB-serial adapter soldered or clipped to its pads (`docs/SAFETY.md`). That has never been tried on
 this clock. If you are not prepared to lose the clock, do not install this.
 
+## Quick start
+
+**Given a clock that already runs this firmware?** You only need this much. Full version:
+[setup guide](docs/SETUP-GUIDE.md).
+
+1. **Plug it in and wait a minute.** With no network it can join, it puts up its own and the screen says so:
+   join the Wi-Fi **`DeskClock-Rescue`**, then open **`192.168.4.1/setup`**, and it shows a 6-character code.
+2. **On a phone**, join that network (turn **mobile data off**, or the page will not load), open that address
+   (with the `/setup`, and `http://` not `https://`), pick your network from the dropdown, type its password
+   and the code, press **Connect**. 2.4 GHz only.
+3. The clock joins and shows the time, date, weather and scenes. **If you do not use Claude Code, you are done.**
+4. **If you do**, install the companion program on your computer -- not on the clock:
+
+   ```sh
+   # macOS / Linux
+   curl -fsSL https://raw.githubusercontent.com/andrewng77/sdc2-desk-clock/main/install/install.sh | sh
+   ```
+   ```powershell
+   # Windows
+   irm https://raw.githubusercontent.com/andrewng77/sdc2-desk-clock/main/install/install.ps1 | iex
+   ```
+
+5. Find the clock's address in your router's device list (it appears as `claude-clock`; it is **not**
+   `192.168.4.1`), then:
+
+   ```sh
+   claude-clock setup --lang en --ip <clock-ip>
+   ```
+
+   Type the **pairing** code the clock then shows -- a different code from the Wi-Fi one in step 2. Restart
+   Claude Code. Nothing to run after that: the clock updates itself from then on.
+
+While you are in the router, give the clock a **fixed address** (a DHCP reservation). If its address changes
+later, the clock quietly stops showing sessions -- see section 13 of the setup guide.
+
+**Installing on a new clock instead?** Start at section 1 below.
+
 ## 1. Check that your clock is supported
 
 1. Plug the clock in and let it join your Wi-Fi with its own instructions. Find its IP address in your router.
@@ -65,7 +102,7 @@ repair, not a button. The everyday way back is "go back to stock" (section 8).
 ## 3. Install
 
 1. Set up Wi-Fi in the **stock** firmware first (it is the one that is on the clock now). This firmware reads the saved network from
-   the stock firmware. It has no Wi-Fi setup page of its own. WPA2 only: a WPA3-only network does not work.
+   the stock firmware. If it has none, the clock's own small setup page (`http://192.168.4.1/setup` on the `DeskClock-Rescue` network, `docs/SETUP-GUIDE.md`) can give it one; that page is not yet exercised on hardware. WPA2 only: a WPA3-only network does not work.
 2. Download `SDC2_deskclock_vX.Y.bin` from the Releases page. **Keep the file name.** The stock page only accepts names starting with `SDC2`.
 3. Upload it on the stock page under **Firmware Update**, or run `python3 tools/install.py --ip <clock-ip> SDC2_deskclock_vX.Y.bin`.
    `install.py` checks `/version` first, asks you to type `yes`, then waits for the new firmware.
@@ -79,11 +116,25 @@ firmware has no updater. `claude-clock update` fails harmlessly (the clock answe
 
 ## 4. Connect Claude Code
 
-You need the `claude-clock` host program from
-[upstream's releases](https://github.com/BolgarMaxym97/claude-code-desk-clock/releases) (macOS, Linux and Windows).
+You need the `claude-clock` host program. It runs on **your computer**, not on the clock.
 
 ```sh
-claude-clock setup --ip <clock-ip>
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/andrewng77/sdc2-desk-clock/main/install/install.sh | sh
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/andrewng77/sdc2-desk-clock/main/install/install.ps1 | iex
+```
+
+These install upstream's **v1.3.2** binary, re-hosted here unmodified and byte-identical, pinned by a sha256 written inside
+the installer. Upstream's own one-liner follows `releases/latest`, so what it installs cannot be reviewed in advance -- which
+matters for a clock given away and set up weeks later. Hashes, licence and attribution are in the release's
+`NOTICE-claude-clock.md`. Then:
+
+```sh
+claude-clock setup --lang en --ip <clock-ip>
 ```
 
 The clock shows a 6-character code. Type it in. `setup` then adds Claude Code hooks for 12 events and a statusline wrapper (your own
@@ -127,12 +178,15 @@ python3 holidays/fetch_sg.py     # then rebuild the firmware (see CLAUDE.md)
 | Singapore holiday scenes | Added |
 | 12-hour clock with AM/PM (default), switchable to 24 h | Added (section 6 of the setup guide): `GET/POST /api/clock`, stored in our own NVS key |
 | Photo slideshow from the stock firmware's photos | Added in 0.5 (section 7a): idle slideshow, read-only |
-| Ukrainian language, Wi-Fi setup page, QR code | Removed |
+| Ukrainian language, upstream's Wi-Fi portal, QR code | Removed (including the settings page's own language controls, 0012) |
+| Wi-Fi setup | Our own, much smaller page on the `DeskClock-Rescue` network at `http://192.168.4.1/setup` (name, password and the 6-character code on the clock's screen), served when the clock has no network. Not upstream's portal. **Not yet exercised on hardware** |
+| A clock with no computer attached | Stays on the clock face by day instead of sleeping after an hour, and hides the empty 5h/7d gauges (0013). A clock that has had an event from a computer since its last power-up is unchanged: it follows that computer and sleeps when it is quiet. (The test is events since boot, not pairing: a paired clock nobody has used since power-up stays awake) |
 | mDNS (`claude-clock.local`) | Removed: use the IP address |
 | HTTPS fetches | Removed (no TLS). Weather uses plain HTTP |
 | `claude-clock update` | Does not work (501), harmless |
 | Calendar (next meeting) | Done by the `claude-clock` program on your computer and sent to the clock. Not tested on this clock |
-| Air-raid alerts | Ukraine only; not useful here and not tested |
+| Air-raid alerts | Removed (0020): the clock no longer contacts any alert service, and the settings page has no alert section. Singapore clocks never needed it |
+| Seasons and the "hot" scene | Calibrated for Singapore (0021): the clock stage always shows the summer scenery (grass, sun, butterfly) instead of autumn / spring / winter, and the ice-cream scene needs 33 °C, not 28 °C |
 
 ### 7a. Photo slideshow (0.5)
 

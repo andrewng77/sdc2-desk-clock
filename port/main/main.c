@@ -19,6 +19,7 @@
 #include "esp_system.h"
 #include "esp_event.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "esp_wifi.h"
 #include "esp_timer.h"
 #include "esp_http_server.h"
@@ -38,7 +39,7 @@
 #include "main_api.h"
 #include "safety_core.h"   // the decisions (pure C, unit-tested natively in port/test/safety); this file does the I/O
 
-#define VER            "0.7"
+#define VER            "0.12"
 #ifdef DC_DEV_BUILD
 #define FLASH_SIZE     (4u * 1024 * 1024)
 #endif
@@ -55,6 +56,8 @@ static int64_t s_deadline_us;
 static esp_timer_handle_t s_timer, s_retry, s_tick;
 static nvs_handle_t s_nh;
 static uint32_t s_backoff_ms = 5000, s_pwr;
+static uint8_t s_join_fail;   // last WIFI_EVENT_STA_DISCONNECTED reason, mapped for the screen
+uint8_t dc_join_fail(void) { return s_join_fail; }
 static esp_reset_reason_t s_reason;
 static uint8_t s_sha[32];
 
@@ -345,22 +348,74 @@ static void wifi_ev(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (dc_wifi_ssid[0]) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         s_got_ip = false;
+        // Why it failed, so the screen can say something better than silence. A typo, a WPA3-only router and a 5 GHz-only
+        // one are otherwise indistinguishable to the person standing there, and they retry the same wrong thing.
+        // The password case is a judgement, not a certainty: a weak signal can produce the same codes, so it is worded as
+        // a question on screen rather than an accusation.
+        if (data) {
+            switch (((wifi_event_sta_disconnected_t *)data)->reason) {
+            case WIFI_REASON_NO_AP_FOUND:
+            case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:  s_join_fail = 1; break;
+            case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:  s_join_fail = 2; break;   // WPA3-only: we cannot join at all
+            case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+            case WIFI_REASON_HANDSHAKE_TIMEOUT:
+            case WIFI_REASON_AUTH_FAIL:                          s_join_fail = 3; break;
+            default:                                             s_join_fail = 4; break;
+            }
+        }
         esp_timer_stop(s_retry);
         esp_timer_start_once(s_retry, (uint64_t)s_backoff_ms * 1000);
         if (s_backoff_ms < 60000) s_backoff_ms = s_backoff_ms * 2 > 60000 ? 60000 : s_backoff_ms * 2;
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         s_got_ip = true;
+        s_join_fail = 0;
         s_backoff_ms = 5000;
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        // a lost lease (still associated) must clear the flag, or the rescue AP can never come up
+        s_got_ip = false;
     }
+}
+
+// Two candidate networks, and we alternate between them on every retry. A network set through the setup page is tried
+// first, but it must never become a trap: a clock whose owner cannot visit it would otherwise be stranded by one typo, or
+// by an old page-set network that still beats the one its owner later put in stock. Stock's stays the fallback for ever.
+static char s_ours_ssid[33], s_ours_pass[65];     // from the setup page (NVS "wifi"); empty when none was ever set
+static char s_stock_ssid[33], s_stock_pass[65];   // from stock's nvs.net80211, read-only; empty when stock knows none
+static bool s_use_ours;
+
+static void wifi_select(bool ours)
+{
+    const char *ss = ours ? s_ours_ssid : s_stock_ssid;
+    const char *pp = ours ? s_ours_pass : s_stock_pass;
+    if (!ss[0]) return;
+    strlcpy(dc_wifi_ssid, ss, sizeof dc_wifi_ssid);
+    strlcpy(dc_wifi_pass, pp, sizeof dc_wifi_pass);
+    wifi_config_t sc;
+    memset(&sc, 0, sizeof sc);
+    memcpy(sc.sta.ssid, ss, strnlen(ss, sizeof sc.sta.ssid));
+    memcpy(sc.sta.password, pp, strnlen(pp, sizeof sc.sta.password));
+    esp_wifi_set_config(WIFI_IF_STA, &sc);
+    memset(&sc, 0, sizeof sc);
 }
 
 static void retry_cb(void *arg)
 {
+    if (s_ours_ssid[0] && s_stock_ssid[0]) {   // both known: try the other one this time
+        s_use_ours = !s_use_ours;
+        wifi_select(s_use_ours);
+    }
     esp_wifi_connect();
 }
 
+// The setup code is the ONLY authorisation on /setup/save: the AP is open, so being on it proves nothing. It is made fresh
+// each time the AP comes up (never reused across outages) and only exists while the AP is up, so a code photographed weeks
+// ago is worthless. Generating it is pure arithmetic over esp_random(), safe to do in the timer task.
+static char s_setup_code[7];
+const char *dc_setup_code(void) { return s_sc.ap_up ? s_setup_code : ""; }
+
 static void start_ap(void)
 {
+    dc_setup_code_make(esp_random(), s_setup_code);
     wifi_config_t ac;
     memset(&ac, 0, sizeof ac);
     strcpy((char *)ac.ap.ssid, "DeskClock-Rescue");
@@ -372,8 +427,153 @@ static void start_ap(void)
     esp_wifi_set_config(WIFI_IF_AP, &ac);
 }
 
+// ---- credentials from the setup page -------------------------------------------------------------------------------
+// Written to OUR OWN namespace "deskclock" only (hard rule 4: stock's nvs.net80211 is opened NVS_READONLY and never
+// written). Stored by httpd's task; applied by the FIRMWARE task through dc_wifi_apply_tick, never here and never from
+// tick_cb: tick_cb is the safety net's heartbeat and must not wait on the radio or on lwIP.
+static char s_new_ssid[33], s_new_pass[64];
+static volatile bool s_wifi_pending;
+
+static uint32_t s_apply_at_ms;      // retry gate: esp_wifi_set_config refuses while a connect is in flight
+static uint8_t s_code_bad;          // wrong codes submitted since the last re-roll
+
+// The pair is ONE NVS item, "wifi" = ssid '\0' pass: two items could half-write (NVS full, or a power cut between them) and
+// leave an SSID with the wrong password, which then wins at every boot over a network that worked.
+static bool wifi_blob(char *buf, size_t n, const char *ssid, const char *pass, size_t *outLen)
+{
+    size_t a = strlen(ssid), b = strlen(pass);
+    if (a + b + 2 > n) return false;
+    memcpy(buf, ssid, a + 1);
+    memcpy(buf + a + 1, pass, b + 1);
+    *outLen = a + b + 2;
+    return true;
+}
+
+void dc_setup_code_bad(void)
+{
+    if (++s_code_bad < 5) return;   // a wrong code is cheap to try; re-roll so the space cannot be ground down
+    s_code_bad = 0;
+    dc_setup_code_make(esp_random(), s_setup_code);
+}
+
+bool dc_wifi_save(const char *ssid, const char *pass)
+{
+    if (!ssid || !ssid[0]) return false;
+    if (!pass) pass = "";
+    char blob[98];
+    size_t n = 0;
+    if (!wifi_blob(blob, sizeof blob, ssid, pass, &n)) return false;
+    // Apply even if the store fails: joining now is worth more to someone standing there than remembering later.
+    if (s_nvs_ok && (nvs_set_blob(s_nh, "wifi", blob, n) != ESP_OK || nvs_commit(s_nh) != ESP_OK)) {
+        memset(blob, 0, sizeof blob);
+    }
+    memset(blob, 0, sizeof blob);
+    strlcpy(s_new_ssid, ssid, sizeof s_new_ssid);
+    strlcpy(s_new_pass, pass, sizeof s_new_pass);
+    s_apply_at_ms = 0;
+    s_wifi_pending = true;
+    return true;
+}
+
+// Applied one firmware-task turn after the reply went out, so the page is on the wire before the radio moves: the softAP
+// follows the station's channel, which drops the phone. A wrong password is not fatal and needs no retry logic here --
+// no IP for SC_AP_AFTER_S brings the rescue AP back, and the recipient simply does it again.
+void dc_wifi_apply_tick(void)
+{
+    if (!s_wifi_pending) return;
+    // esp_wifi_set_config returns ESP_ERR_WIFI_STATE while a connect is in flight, which is exactly the state a clock in
+    // setup mode is in. Keep trying, once a second, instead of dropping the save and leaving the page's "Saved" a lie.
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (s_apply_at_ms && now_ms - s_apply_at_ms < 1000) return;
+    s_apply_at_ms = now_ms ? now_ms : 1;
+    wifi_config_t sc;
+    memset(&sc, 0, sizeof sc);
+    memcpy(sc.sta.ssid, s_new_ssid, strnlen(s_new_ssid, sizeof sc.sta.ssid));
+    memcpy(sc.sta.password, s_new_pass, strnlen(s_new_pass, sizeof sc.sta.password));
+    strlcpy(dc_wifi_ssid, s_new_ssid, sizeof dc_wifi_ssid);
+    esp_wifi_disconnect();
+    if (esp_wifi_set_config(WIFI_IF_STA, &sc) == ESP_OK) {
+        s_wifi_pending = false;              // only now is the save really applied
+        strlcpy(s_ours_ssid, s_new_ssid, sizeof s_ours_ssid);
+        strlcpy(s_ours_pass, s_new_pass, sizeof s_ours_pass);
+        s_use_ours = true;                   // tried first; retry_cb still alternates back to stock's if it fails
+        strlcpy(dc_wifi_pass, s_new_pass, sizeof dc_wifi_pass);
+        esp_wifi_connect();
+    }
+    memset(&sc, 0, sizeof sc);
+}
+
+// ---- network scan for the setup page (GET /setup/scan, called from httpd's task) -----------------------------------------
+// [{"s":ssid,"r":rssi,"e":encrypted}] -- up to 12, strongest first, one per SSID. Blocking but bounded (13 channels x <=60 ms
+// active), so httpd's task is held well under a second and /safety/* stays answerable. Records and JSON are file scope: httpd's
+// stack is 4.6 KB. While a connect is in flight esp_wifi_scan_start fails (ESP_ERR_WIFI_STATE): the previous JSON, or [], is
+// returned. SSIDs are attacker-controlled text shown next to a password field: only printable UTF-8 is kept, and " and \ are
+// escaped, so the output is valid JSON.
+static wifi_ap_record_t s_ap[16];
+static char s_scan[1100] = "[]";
+
+static bool ssid_ok(const uint8_t *s)   // printable UTF-8: no controls, overlongs, surrogates, or invisible/bidi code points
+{
+    for (int n = 0; s[n];) {
+        uint8_t c = s[n];
+        int k = c < 0x80 ? 0 : c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+        if (c < 0x20 || c == 0x7F || (c >= 0x80 && (c < 0xC2 || c > 0xF4))) return false;
+        for (int i = 1; i <= k; i++) if ((s[n + i] & 0xC0) != 0x80) return false;   // also stops at the NUL
+        if ((c == 0xC2 && s[n + 1] < 0xA0) || (c == 0xE0 && s[n + 1] < 0xA0) || (c == 0xED && s[n + 1] > 0x9F) ||
+            (c == 0xF0 && s[n + 1] < 0x90) || (c == 0xF4 && s[n + 1] > 0x8F)) return false;   // C1 controls too
+        // Characters that take no space or reorder what follows. The list is rendered next to a password field, so a
+        // neighbour could otherwise broadcast a name that is pixel-identical to the real one, sort above it on signal,
+        // and collect the handshake when the password is typed. Dropping them only hides such a network from the list:
+        // a genuine network containing one can still be typed into the name field by hand.
+        if (c == 0xC2 && s[n + 1] == 0xA0) return false;                                     // U+00A0 no-break space
+        if (c == 0xE2 && s[n + 1] == 0x80 && s[n + 2] >= 0x8B && s[n + 2] <= 0x8F) return false;   // U+200B..U+200F
+        if (c == 0xE2 && s[n + 1] == 0x80 && s[n + 2] >= 0xAA && s[n + 2] <= 0xAE) return false;   // U+202A..U+202E bidi
+        if (c == 0xE2 && s[n + 1] == 0x81 && s[n + 2] >= 0xA6 && s[n + 2] <= 0xA9) return false;   // U+2066..U+2069 isolates
+        if (c == 0xEF && s[n + 1] == 0xBB && s[n + 2] == 0xBF) return false;                 // U+FEFF zero-width no-break
+        n += k + 1;
+    }
+    return true;
+}
+
+const char *dc_wifi_scan_json(void)
+{
+    wifi_scan_config_t sc;
+    memset(&sc, 0, sizeof sc);
+    sc.scan_time.active.max = 60;
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return s_scan;   // block = true; show_hidden = false (zeroed)
+    uint16_t n = sizeof s_ap / sizeof s_ap[0];
+    if (esp_wifi_scan_get_ap_records(&n, s_ap) != ESP_OK) n = 0;   // sorted by RSSI, strongest first
+    size_t o = 1;
+    int shown = 0;
+    s_scan[0] = '[';
+    for (int i = 0; i < n && shown < 12; i++) {
+        const uint8_t *id = s_ap[i].ssid;
+        bool dup = false;
+        for (int j = 0; j < i; j++) dup = dup || !strcmp((const char *)id, (const char *)s_ap[j].ssid);
+        if (dup || !id[0] || !ssid_ok(id)) continue;
+        char e[200];
+        int k = 0;
+        if (shown) e[k++] = ',';
+        memcpy(e + k, "{\"s\":\"", 6);
+        k += 6;
+        for (const uint8_t *c = id; *c; c++) {
+            if (*c == '"' || *c == '\\') e[k++] = '\\';
+            e[k++] = (char)*c;
+        }
+        k += snprintf(e + k, sizeof e - k, "\",\"r\":%d,\"e\":%d}", (int)s_ap[i].rssi, s_ap[i].authmode != WIFI_AUTH_OPEN);
+        if (o + k + 2 > sizeof s_scan) break;
+        memcpy(s_scan + o, e, k);
+        o += k;
+        shown++;
+    }
+    s_scan[o] = ']';
+    s_scan[o + 1] = 0;
+    return s_scan;
+}
+
 static void stop_ap(void)
 {
+    s_setup_code[0] = 0;
     esp_wifi_set_mode(WIFI_MODE_STA);     // s_sc.ap_up was cleared by sc_tick before this call; the STA keeps its association
 }
 
@@ -417,6 +617,24 @@ void app_main(void)
         strlcpy(dc_wifi_ssid, WIFI_SSID, sizeof dc_wifi_ssid);
         strlcpy(dc_wifi_pass, WIFI_PASS, sizeof dc_wifi_pass);
 #endif
+    }
+    // A network given through the setup page wins over stock's: it is the newer intent, and it is the only one the
+    // recipient can set. A wrong one is not a trap -- no IP brings the rescue AP back and they can set it again.
+    strlcpy(s_stock_ssid, dc_wifi_ssid, sizeof s_stock_ssid);   // whatever load_stock_wifi found stays the fallback
+    strlcpy(s_stock_pass, dc_wifi_pass, sizeof s_stock_pass);
+    if (s_nvs_ok) {   // one item, ssid '\0' pass: a half-written pair can never be read back as a whole one
+        char blob[98];
+        size_t n = sizeof blob;
+        if (nvs_get_blob(s_nh, "wifi", blob, &n) == ESP_OK && n >= 2 && blob[0]) {
+            blob[n - 1] = 0;
+            size_t a = strnlen(blob, n - 1);
+            strlcpy(s_ours_ssid, blob, sizeof s_ours_ssid);
+            strlcpy(s_ours_pass, a + 1 < n ? blob + a + 1 : "", sizeof s_ours_pass);
+            s_use_ours = true;
+            strlcpy(dc_wifi_ssid, s_ours_ssid, sizeof dc_wifi_ssid);
+            strlcpy(dc_wifi_pass, s_ours_pass, sizeof dc_wifi_pass);
+        }
+        memset(blob, 0, sizeof blob);
     }
     if (s_nvs_ok) {
         uint8_t v = 0;
@@ -466,7 +684,7 @@ void app_main(void)
     esp_err_t we = esp_wifi_init(&wc);
     if (we == ESP_OK) we = esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (we == ESP_OK) we = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_ev, NULL);
-    if (we == ESP_OK) we = esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_ev, NULL);
+    if (we == ESP_OK) we = esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, wifi_ev, NULL);
 
     // no credentials: STA stays unconfigured (never connects) and tick_cb starts the rescue AP after AP_AFTER_S
     wifi_config_t sc;

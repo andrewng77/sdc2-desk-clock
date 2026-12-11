@@ -47,7 +47,7 @@ All commands are run from the repo root. `<ip>` is the clock's address and `<lab
    ```
    After about 60 s, `/safety/status` must show `"kept":true`. If it doesn't within 10 minutes, the clock goes back to stock on its
    own. Don't retry blindly: read `wifi_err` and the Troubleshooting section in the README.
-3. Check the screen: the clock face shows the time. It will be **Kyiv time** until the new owner pairs; that is expected.
+3. Check the screen: the clock face shows the time. It shows **Singapore time** (the default zone, patch `0022`) until the new owner pairs and sets theirs.
 4. Optionally, a quick security check, which must print `401`:
    ```sh
    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'X-Clock-Token: wrong' http://<ip>/safety/revert
@@ -102,6 +102,44 @@ weather, and your Wi-Fi password never leaves your house.
 Caveats: flash memory can physically keep old, deleted copies of data until that area is reused. They are not readable through any
 page, only with the case open and a serial adapter. Change your Wi-Fi password afterwards if that matters to you. The backups you took
 in section 2 still contain your password: keep them private.
+
+## 6. Before you wrap it
+
+For a clock that goes to someone else's house and that you cannot visit. Each item says what goes wrong if it is skipped.
+
+- [ ] **Provision over a throwaway network** (a phone hotspot, or a guest SSID you rename afterwards). Installing needs the clock on a
+  LAN (section 1), and our firmware reads stock's saved Wi-Fi at every boot (`port/main/main.c:317`). Otherwise your home SSID **and
+  password** ship inside the gift, and if the recipient trips the unplug hatch, stock boots and shows them its web UI with those
+  credentials in it. Section 5 step 5 is the other way to remove them.
+  `python3 tools/set_wifi.py --ip <clock-ip>` does the move for you: it sends the clock back to stock, gives stock the new
+  network, and leaves it ready for `install.py`. It prompts for the network name and password rather than taking them as
+  arguments, so neither ends up in your shell history.
+- [ ] **Pin the hotspot to 2.4 GHz** if the phone offers the choice. The clock has no 5 GHz radio, and a hotspot that quietly
+  runs 5 GHz reports "network not found" on screen -- correct, and indistinguishable at a glance from a problem with the clock.
+- [ ] **Clear our own stored network too, not just stock's.** The checklist item above removes stock's copy; a network saved
+  through the setup page is written to our NVS (`deskclock`/`wifi`) and is tried *first* at every boot. If you ever used the
+  setup page on this clock while testing, that network is still in it. Saving the throwaway network through the page overwrites it.
+- [ ] **Check the rescue path on this unit before wrapping.** Switch the hotspot off for a minute: the screen should name
+  `DeskClock-Rescue`, give `192.168.4.1/setup` and a code, and that page should load and list networks. This is the one path the
+  recipient will actually need, it is the only one nobody can walk them through, and it is per-unit -- a clock whose AP does not
+  come up is a brick in someone else's house.
+- [ ] **Save the clock's factory OpenWeather key before installing** (the `/config` endpoint's `weatherkey`, section 5 step 1). Stock's
+  `/config` is only served by the stock firmware, so it is easy to forget once ours is running. Without the key there is no weather at all.
+- [ ] **Set their timezone and city.** If the settings record is ever lost, the default zone is Singapore (`SGT-8`, patch `0022`),
+  so a clock outside Singapore shows odd local time until its zone is set again.
+- [ ] **Set night hours and brightness before wrapping.** A bedroom clock at full brightness at 03:00 is the most likely reason it
+  gets unplugged. Unplugging it repeatedly also trips the hatch.
+- [ ] **Confirm the image is "kept"** (`"kept":true` in `/safety/status`, section 3 step 2). Otherwise the 10-minute trial timer reverts
+  it to stock at their house.
+- [ ] **Pair it once and keep the token.** An unpaired clock can only be reverted with the unplug hatch ([SAFETY.md](SAFETY.md)
+  sections 1.2 and 1.4).
+- [ ] **Ask the recipient for their router's make and band.** WPA3-only networks cannot work (`CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n` in
+  the frozen `sdkconfig.defaults`, CLAUDE.md hard rule 1) and the clock is 2.4 GHz only. Better to know now than on Christmas Day.
+- [ ] **Power-cycle after provisioning** and confirm the time, city and night hours survived. That shows the settings record really
+  persisted. If it did not, they come back as the defaults at their house.
+- [ ] **Ship it with a known-good power supply.** Every reset that is not a power-on reset counts towards the three-crash revert
+  (`port/main/dc_pure.cpp:145`), so a weak adaptor's brownouts are a hazard. **Unverified:** whether this chip reports a brownout as a
+  power-on reset has not been tested.
 
 ## Notes
 

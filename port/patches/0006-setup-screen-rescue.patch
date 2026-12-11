@@ -1,29 +1,85 @@
-Wi-Fi setup mode screen. After repeated join failures (or POST /api/wifi-setup) upstream enters "setup mode" and draws a QR code and
-steps for its "Claude-Clock" access point and captive portal. This port has neither (net.cpp's WiFi.softAP is a no-op here, there is
-no portal); the AP that can really exist is main.c's open "DeskClock-Rescue", which serves only /safety/status and /safety/revert.
-The screen therefore says, in English: Wi-Fi not reachable, the rescue network's name, and the unplug hatch (3 power-ups within
-10 s each, which starts the stock firmware). Upstream's pages stay below the early return, unreachable. Fetches stay paused in setup
-mode, as upstream does.
---- a/src/screens.cpp
-+++ b/src/screens.cpp
-@@ -516,6 +516,20 @@
+The setup screen tells the truth, and now tells the person what to do. Upstream's setup screen draws a QR code and steps for a "Claude-Clock"
+access point and captive portal that this port does not have. It is replaced by drawRescue, which describes OUR rescue AP ("DeskClock-Rescue",
+192.168.4.1) and shows the 6-character code that authorises its Wi-Fi setup page -- without that code on screen the page cannot be used at all.
+Driven by dcSetupApUp() (the real AP, up after 60 s without an IP), not upstream's net.apOn, which needs five failed joins (~150 s) and would
+leave the access point advertised by nothing for a minute and a half. Two states, from a per-boot everOnline flag: a clock that has never been
+online needs setting up; one that was online says it lost the network, so a router reboot at 3 am does not shout setup instructions at anyone.
+The unplug hatch stays on the screen, in dim text, as the last resort rather than the headline. drawSetup keeps its early return so upstream's
+pages stay unreachable if net.apOn is ever set.
+diff -ruN a/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp	2026-12-10 09:11:14.194074745 +0800
++++ b/src/screens.cpp	2026-12-10 09:11:14.212959383 +0800
+@@ -514,8 +514,55 @@
+                 tft.fillRect(x0 + (QUIET + x) * MOD, top + (QUIET + y) * MOD, MOD, MOD, TFT_BLACK);
+ }
  
++// DeskClock port: our rescue AP is "DeskClock-Rescue" and it serves a Wi-Fi setup page at 192.168.4.1, so this screen tells
++// the person in front of the clock how to use it, and shows the 6-character code that authorises that page -- without the
++// code on screen the page cannot be used at all. Driven by dcSetupApUp() (the REAL AP, up after 60 s without an IP), not by
++// upstream's net.apOn, which needs five failed joins (~150 s) and would leave the access point advertised by nothing for a
++// minute and a half. Two states from a per-boot flag: never online = needs setting up; was online = lost its network, so a
++// router rebooting at 3 am does not shout setup instructions at anyone. The address gets its own line in the larger font:
++// at F_S3 the dots crowd and "192.168.4.1" can read as "192.168. 4.1", which is a bad way to lose someone.
++static void drawRescue(bool everOnline) {
++    const char *cd = dcSetupCode();
++    int fail = dcJoinFail();
++    String key = String(everOnline ? "lost|" : "setup|") + (cd ? cd : "") + "|" + String(fail);
++    if (lineCache[0] == key) return;          // per-state key: redraw only when the state, the code or the reason changes
++    lineCache[0] = key;
++    tft.fillScreen(col::BG);
++    // Say WHY the last attempt failed. Without it a typo, a WPA3-only router and a 5 GHz-only one are all just silence and
++    // the person retries the same wrong thing. The password case is a judgement, not a certainty -- a weak signal produces
++    // the same codes -- so it is a question rather than an accusation. "Needs WPA3" is the one network we genuinely cannot
++    // join at all (the frozen sdkconfig has no SAE), and saying so saves someone an evening.
++    const char *why = fail == 1 ? "Network not found"
++                    : fail == 2 ? "That network needs WPA3"
++                    : fail == 3 ? "Wrong password?"
++                    : fail == 4 ? "Could not join" : nullptr;
++    text(F_TOP, everOnline ? "WI-FI LOST" : "SET UP WI-FI", lay::CX, lay::TOP_BASE, col::MUTED, col::BG, C_BASELINE);
++    if (why) {
++        text(F_S3, why, lay::CX, 54, col::AMBER, col::BG, MC_DATUM);
++        text(F_S3, "Try again: join this Wi-Fi", lay::CX, 74, col::MUTED, col::BG, MC_DATUM);
++    } else if (everOnline) {
++        text(F_S3, "Trying to reconnect. To set", lay::CX, 54, col::MUTED, col::BG, MC_DATUM);
++        text(F_S3, "it up again, join this Wi-Fi:", lay::CX, 74, col::MUTED, col::BG, MC_DATUM);
++    } else {
++        text(F_S3, "On your phone or laptop,", lay::CX, 54, col::MUTED, col::BG, MC_DATUM);
++        text(F_S3, "join this Wi-Fi:", lay::CX, 74, col::MUTED, col::BG, MC_DATUM);
++    }
++    text(F_S, "DeskClock-Rescue", lay::CX, 100, col::INK, col::BG, MC_DATUM);
++    text(F_S3, "then open", lay::CX, 124, col::MUTED, col::BG, MC_DATUM);
++    text(F_S, "192.168.4.1/setup", lay::CX, 148, col::INK, col::BG, MC_DATUM);
++    if (cd && cd[0]) {
++        tft.fillRoundRect(lay::CX - 80, 164, 160, 42, 8, col::CARD);
++        text(F_S3, "code", lay::CX - 54, 186, col::MUTED, col::CARD, MC_DATUM);
++        text(F_H, cd, lay::CX + 12, 186, col::AMBER, col::CARD, MC_DATUM);
++    }
++    // the hatch, complete or not at all: "unplug 3 times" without the timing is both useless and an invitation
++    text(F_S3, "3 unplugs, 10 s apart = original", lay::CX, 226, col::DIM, col::BG, MC_DATUM);
++}
++
  // Pages: QR (join the AP) <-> steps, every 8 s; checking / result pages while the phone sends a network.
  static void drawSetup(const NetInfo &net, uint32_t now, bool frame, uint32_t tick) {
-+    // DeskClock port: there is no setup portal and no "Claude-Clock" access point here (main.c's rescue AP is "DeskClock-Rescue" and
-+    // serves only /safety/*), so say what is true instead of the QR / steps pages below, which can no longer be reached.
-+    if (lineCache[0] != "rescue") {
-+        lineCache[0] = "rescue";
-+        tft.fillScreen(col::BG);
-+        text(F_TOP, "NO WI-FI", lay::CX, lay::TOP_BASE, col::MUTED, col::BG, C_BASELINE);
-+        text(F_S3, "Wi-Fi not reachable", lay::CX, 60, col::AMBER, col::BG, MC_DATUM);
-+        text(F_S3, "Rescue Wi-Fi:", lay::CX, 96, col::MUTED, col::BG, MC_DATUM);
-+        text(F_S, "DeskClock-Rescue", lay::CX, 120, col::INK, col::BG, MC_DATUM);
-+        text(F_S3, "Back to stock: unplug and", lay::CX, 158, col::MUTED, col::BG, MC_DATUM);
-+        text(F_S3, "replug 3 times,", lay::CX, 180, col::MUTED, col::BG, MC_DATUM);
-+        text(F_S3, "within 10 s each", lay::CX, 202, col::MUTED, col::BG, MC_DATUM);
-+    }
++    drawRescue(false);   // port: upstream's QR / steps pages advertise an access point this build does not have
 +    return;
      int page = net.test == TEST_RUNNING ? 2 : net.test == TEST_FAIL ? 3
               : (net.test == TEST_OK || net.test == TEST_OK_UNSAVED) ? 4 : int((now / 8000) % 2);
      String key = String(page) + net.testSsid;
+@@ -1004,6 +1051,17 @@
+     bool hat = (lt.synced && hatSeason(lt.month, lt.day)) || preview;
+     if (v.brightness != lastBright) { setBrightness(v.brightness); lastBright = v.brightness; }
+ 
++    static bool everOnline;              // per boot: "needs setting up" vs "was working and lost it"
++    if (net.connected) everOnline = true;
++    if (dcSetupApUp()) {                 // our real rescue AP, up after 60 s without an IP
++        if (firstDraw || lastScreen != Screen::FirstSetup) {
++            firstDraw = false;
++            lastScreen = Screen::FirstSetup;
++            for (auto &c : lineCache) c = "";
++        }
++        drawRescue(everOnline);
++        return;
++    }
+     if (net.apOn) {  // setup mode overrides everything: without Wi-Fi nothing else can update
+         if (firstDraw || lastScreen != Screen::FirstSetup) {
+             firstDraw = false;

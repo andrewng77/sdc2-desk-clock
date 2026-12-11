@@ -112,7 +112,7 @@ bool slideshowTick(const Model &m, uint32_t now, const LocalTime &lt) {
     View v = m.view(now, lt);
     Info &in = infoState();
     bool eligible = lt.synced && v.screen == Screen::Clock && !v.night && !devicePairShowing(now) && !netSetupMode() &&
-                    !in.messageOn(now) && !isAlert(in.alert(now));
+                    !in.messageOn(now);
     SlideIn si{now, st.on, st.idleMs, eligible, m.lastEventMs()};
     SlideAct a = slideDecide(st.pol, si);
     if (a == SLIDE_STOP) { stopAll(); screensRedraw(); return false; }

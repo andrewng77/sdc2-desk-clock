@@ -394,13 +394,17 @@ static void test_ap_allows(void)
 {
     for (int ap_up = 0; ap_up < 2; ap_up++)
         for (int from_ap = 0; from_ap < 2; from_ap++)
-            for (int rt = SC_ROUTE_OTHER; rt <= SC_ROUTE_REVERT; rt++) {
+            for (int rt = SC_ROUTE_OTHER; rt <= SC_ROUTE_SETUP; rt++) {
                 bool want = !(ap_up && from_ap) || rt != SC_ROUTE_OTHER;
                 EQ(sc_ap_allows(ap_up, from_ap, (sc_route_t)rt), want);
             }
     CHECK(!sc_ap_allows(true, true, SC_ROUTE_OTHER));    // upstream /status and everything else: 403 on the AP side
     CHECK(sc_ap_allows(true, true, SC_ROUTE_STATUS));
     CHECK(sc_ap_allows(true, true, SC_ROUTE_REVERT));
+    CHECK(sc_ap_allows(true, true, SC_ROUTE_SETUP));     // the setup page: the only way a clock with no network gets one
+    CHECK(sc_ap_allows(true, false, SC_ROUTE_SETUP));
+    CHECK(sc_ap_allows(false, true, SC_ROUTE_SETUP));
+    CHECK(sc_ap_allows(false, false, SC_ROUTE_SETUP));
     CHECK(sc_ap_allows(true, false, SC_ROUTE_OTHER));    // a LAN client while the AP is up is not restricted
     CHECK(sc_ap_allows(false, true, SC_ROUTE_OTHER));    // no AP up: nobody is an AP client
 }

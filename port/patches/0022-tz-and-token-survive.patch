@@ -1,0 +1,59 @@
+The default timezone is Singapore, and the device token survives a lost settings record.
+(1) TZ_DEFAULT was Europe/Kyiv: a gift clock that lost its record ran six hours behind Singapore. Now "SGT-8" (no <quoted name>, so it
+    needs no dc_tz_rewrite and reads the same on glibc and newlib).
+(2) deviceBegin() minted a NEW token whenever the settings record had none, locking out the paired computer and /safety/revert with it.
+    Two optional hooks (set by the port, port/main/platform_idf.cpp dc_token_begin) hold a second copy in the port's own NVS namespace:
+    a record without a token takes the copy back (validToken), only when there is none is one made; the copy is then kept in step.
+diff -ruN a/src/device.cpp b/src/device.cpp
+--- a/src/device.cpp
++++ b/src/device.cpp
+@@ -5,7 +5,10 @@
+ #include "store.h"
+ #include "i18n.h"
+ 
+-static const char *TZ_DEFAULT = "EET-2EEST,M3.5.0/3,M10.5.0/4";  // Europe/Kyiv
++// Singapore, when the settings record is lost: these clocks go to homes there. "SGT-8" has no <quoted name>, so it is the same on
++// glibc (simulator) and newlib (the port rewrites <...> names in dc_tz_rewrite, but this string never needs it).
++static const char *TZ_DEFAULT = "SGT-8";
++
+ static const uint32_t PAIR_MS = 300000;
+ static Settings cur;
+ static bool saved = false;
+@@ -27,12 +30,20 @@
+     saved = true;
+ #else
+     if (cur.token.empty()) {
+-        cur.token = makeToken(hwRandom);
++        // a lost settings record must not lock the paired computer out: take the token back from the port's own copy first
++        char b[65];
++        if (tokenBackupLoad && tokenBackupLoad(b, sizeof b) && validToken(b)) cur.token = b;
++        else cur.token = makeToken(hwRandom);
+         saved = storeSaveSettings(cur);
+     } else saved = true;
++    if (tokenBackupSave) tokenBackupSave(cur.token.c_str());   // keep that copy in step; the port writes only when it differs
+ #endif
+ }
+ 
++// defined after deviceBegin() on purpose: the TU's static-constructor symbol is named after the first definition (scripts/global-ctors.allow)
++bool (*tokenBackupLoad)(char *out, size_t n) = nullptr;
++void (*tokenBackupSave)(const char *token) = nullptr;
++
+ const char *deviceToken() { return cur.token.c_str(); }
+ const char *deviceTz() { return cur.tz.empty() ? TZ_DEFAULT : cur.tz.c_str(); }
+ 
+diff -ruN a/src/device.h b/src/device.h
+--- a/src/device.h
++++ b/src/device.h
+@@ -5,8 +5,11 @@
+ #include <Arduino.h>
+ 
+ void deviceBegin();
++// Optional hooks, set by the port before setup(): a second copy of the token outside the settings record.
++extern bool (*tokenBackupLoad)(char *out, size_t n);   // false: none; deviceBegin() uses it when the record has no token
++extern void (*tokenBackupSave)(const char *token);
+ const char *deviceToken();
+-const char *deviceTz();                 // POSIX TZ (default: Kyiv)
++const char *deviceTz();                 // POSIX TZ (default: Singapore)
+ void deviceBirthday(int &month, int &day);
+ bool deviceSetTz(const String &tz);     // false: invalid
+ bool deviceSetBirthday(const String &mmdd);  // "MM-DD" or "" (off); false: invalid

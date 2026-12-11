@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host tests: upstream's native tests (unmodified, built against the PATCHED sources) plus ours in port/test/test_*.
+# Host tests: upstream's native tests (from the PATCHED copy of upstream/firmware/test: patch 0015 amends them to English only) plus ours in port/test/test_*.
 # Unity comes from ESP-IDF (IDF_PATH or ~/esp/esp-idf). Usage: [SAN=address,undefined] run.sh [OUTDIR]   (default /tmp/dc-tests)
 # SAN builds our own tests (not upstream's) with that sanitizer.
 set -e
@@ -29,7 +29,7 @@ run() {  # name, dir, flags, extra sources...
     total=$((total + t)); failed=$((failed + f))
 }
 echo "== upstream tests (patched sources)"
-[ -n "$ONLY" ] || for d in "$ROOT"/upstream/firmware/test/test_*; do run "up_$(basename "$d")" "$d" ""; done   # ONLY=<substring>: just our test dirs matching it
+[ -n "$ONLY" ] || for d in "$UP"/test/test_*; do run "up_$(basename "$d")" "$d" ""; done   # ONLY=<substring>: just our test dirs matching it
 up_total=$total
 echo "upstream total: $up_total tests, $failed failed"
 echo "== port tests"

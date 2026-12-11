@@ -17,7 +17,25 @@ What bit us, and the check that now stops it from happening again. Each item nam
 | L11 | `TFT_eSPI` does not support the C2 | our own drawing shim |
 | L12 | Fuzzing found three bugs in AnimatedGIF | guard lines, fuzz tests in the gate |
 | L13 | A scenario-order bug in the simulator | shot order in `scenario.sh` |
+| L15 | A new `port/patches/*.patch` was silently ignored: the build measured a stale patched tree | run `idf.py reconfigure` after adding or deleting a patch (L15 below) |
 | L14 | A few smaller ones | see the end |
+
+
+## L15. Adding a patch file does not re-run `apply.sh`
+
+- **What happened.** `port/patches/0013-no-host-awake.patch` was added and `idf.py build` compiled the *previous* patched tree:
+  `port/build/up/lib/model/model.h` was three days old and did not declare the new function. The build failed with
+  "'modelAwakeWithoutHost' was not declared in this scope", which looked like a code error and was not.
+- **Why.** `port/main/CMakeLists.txt` uses `file(GLOB PATCHES .../*.patch)` and feeds the result to `CMAKE_CONFIGURE_DEPENDS`.
+  A glob is evaluated once, at configure time, so the dependency list holds the patch files that existed *then*. Editing an
+  existing patch does trigger a reconfigure; **adding or deleting one does not**, so `apply.sh` never re-runs.
+- **Why it matters more than it looks.** Here it failed loudly only because the patch introduced a new symbol. A patch that
+  merely changes existing code -- `0012` changed only a string literal -- would have compiled clean against the stale tree and
+  **passed every gate, including the size check, while containing none of the change**.
+- **Not fixable with `CONFIGURE_DEPENDS`.** ESP-IDF evaluates component `CMakeLists.txt` in script mode to collect
+  requirements, and CMake rejects it there: "CONFIGURE_DEPENDS is invalid for script and find package modes".
+- **Now.** After adding or deleting a patch, run `idf.py reconfigure` before the release build. The simulator is unaffected:
+  `sim/Makefile` runs `apply.sh` on every `make`, and its stamp covers the patch set.
 
 ## L1. Newlib "nano" printf has no 64-bit or float formats
 

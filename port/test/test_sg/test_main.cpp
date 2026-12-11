@@ -1,5 +1,5 @@
 // Singapore holiday scenes: the generated table (2026/2027), fixed dates, unknown years, the +08 day boundary, multi-day CNY,
-// coexistence with the Ukrainian dates, and priority (urgent events interrupt; other events and the daily pool do not).
+// coexistence with the other holiday scenes, and priority (urgent events interrupt; other events and the daily pool do not).
 #include <unity.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,24 +148,24 @@ static std::set<std::string> played(const SceneCtx &c, int seeds, uint32_t ticks
 }
 
 void test_holiday_day_plays_only_its_scene() {
-    auto p = played(day(2026, 8, 9), 6);  // no Ukrainian date that day
+    auto p = played(day(2026, 8, 9), 6);  // no other holiday that day
     TEST_ASSERT_EQUAL(1, int(p.size()));
     TEST_ASSERT_TRUE(p.count("sg-national"));
 }
 
-void test_ukrainian_collision_both_play_no_crash() {
-    // 2026-05-31: Vesak Day and Kyiv Day (last Sunday of May) fall on one day: both are in the holiday pool and alternate
-    SceneCtx c = day(2026, 5, 31);
-    TEST_ASSERT_TRUE(shows("sg-vesak", c) && shows("kyiv", c));
-    auto p = played(c, 10);
-    TEST_ASSERT_EQUAL(2, int(p.size()));
-    TEST_ASSERT_TRUE(p.count("sg-vesak") && p.count("kyiv"));
-    // 2027-05-20: Vesak Day and Vyshyvanka Day (3rd Thursday of May) likewise
-    c = day(2027, 5, 20);
-    TEST_ASSERT_TRUE(shows("sg-vesak", c) && shows("vyshyvanka", c));
-    p = played(c, 10);
-    TEST_ASSERT_TRUE(p.size() == 2 && p.count("sg-vesak") && p.count("vyshyvanka"));
-    // no other SG / Ukrainian holiday pair coincides in 2026/2027 (a third would still be handled: the pool holds 8)
+void test_two_holidays_on_one_day_both_play_no_crash() {
+    // No two fixed holiday scenes share a date in 2026/2027 any more (the Ukrainian ones are gone), but the owner's configured birthday
+    // can land on any of them: 2026-11-08 is Deepavali, 2026-10-31 is Halloween. Both are in the holiday pool and alternate.
+    const struct { int m, d; const char *scene; } K[] = {{11, 8, "sg-deepavali"}, {10, 31, "halloween"}};
+    for (const auto &k : K) {
+        SceneCtx c = day(2026, k.m, k.d);
+        c.birthMonth = k.m; c.birthDay = k.d;
+        TEST_ASSERT_TRUE(shows(k.scene, c) && shows("birthday", c));
+        auto p = played(c, 10);
+        TEST_ASSERT_EQUAL(2, int(p.size()));
+        TEST_ASSERT_TRUE(p.count(k.scene) && p.count("birthday"));
+    }
+    // without a birthday no pair coincides in 2026/2027 (a third would still be handled: the pool holds 8)
     for (int y : {2026, 2027})
         for (int m = 1; m <= 12; m++)
             for (int d = 1; d <= 31; d++) {
@@ -205,7 +205,7 @@ int main() {
     RUN_TEST(test_multi_day_cny_both_days);
     RUN_TEST(test_scene_properties);
     RUN_TEST(test_holiday_day_plays_only_its_scene);
-    RUN_TEST(test_ukrainian_collision_both_play_no_crash);
+    RUN_TEST(test_two_holidays_on_one_day_both_play_no_crash);
     RUN_TEST(test_priority_urgent_work_and_events);
     RUN_TEST(test_titles_exist_for_the_page);
     return UNITY_END();

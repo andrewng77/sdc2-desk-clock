@@ -63,8 +63,9 @@ typedef enum { SC_ALLOW, SC_DENY_TOKEN /* 401 */, SC_DENY_AP /* 403 */, SC_NOT_R
 sc_verdict_t sc_revert_verdict(bool token_ready, bool token_ok);
 sc_verdict_t sc_flash_verdict(bool ap_started, bool token_ready, bool token_ok);   // developer builds only
 
-// While the rescue AP is up, a client that arrives through it may reach only /safety/status and /safety/revert.
-typedef enum { SC_ROUTE_OTHER, SC_ROUTE_STATUS, SC_ROUTE_REVERT } sc_route_t;
+// While the rescue AP is up, a client that arrives through it may reach only /safety/status, /safety/revert and the /setup page.
+// SC_ROUTE_SETUP is appended: the existing values keep their numbers.
+typedef enum { SC_ROUTE_OTHER, SC_ROUTE_STATUS, SC_ROUTE_REVERT, SC_ROUTE_SETUP } sc_route_t;
 bool sc_ap_allows(bool ap_up, bool from_ap, sc_route_t route);
 
 #ifdef __cplusplus

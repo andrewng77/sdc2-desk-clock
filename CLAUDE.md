@@ -34,7 +34,7 @@ See `sim/README.md`.
 ## The gates (all must pass before a commit that touches firmware)
 ```sh
 . ~/esp/esp-idf/export.sh
-sh port/test/run.sh                                  # upstream's tests on the patched sources + ours; also SAN=address,undefined
+sh port/test/run.sh                                  # upstream's tests (amended to English only by patch 0015, built from the patched copy) + ours; also SAN=address,undefined
 cd port/test/safety && make && make cov && sh mutate.sh   # 100% line+branch coverage, every mutant killed
 cd ../../ && rm -f main/secrets.h && idf.py -DDC_RELEASE=ON -DDC_DEV_BUILD=OFF build   # release build (hardening branch on; CMake caches these options, so a cached dev config is not a release); 0 warnings in our files
 ```

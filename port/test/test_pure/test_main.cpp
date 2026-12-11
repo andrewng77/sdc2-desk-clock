@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
 #include "dc_pure.h"
 
 void setUp() {}
@@ -173,7 +175,8 @@ void test_route() {
     TEST_ASSERT_EQUAL(SC_ROUTE_STATUS, dc_route("/safety/status?x=1"));
     TEST_ASSERT_EQUAL(SC_ROUTE_REVERT, dc_route("/safety/revert"));
     TEST_ASSERT_EQUAL(SC_ROUTE_REVERT, dc_route("/safety/revert?"));
-    const char *other[] = {"/status", "/", "/safety/flash", "/safety/", "/safety/statusx", "/safety/stat", "/safety/revert/", "/Safety/status",
+    for (const char *s : {"/setup", "/setup/", "/setup/save", "/setup?x=1", "/setup/?x=1", "/setup/a/b"}) TEST_ASSERT_EQUAL_MESSAGE(SC_ROUTE_SETUP, dc_route(s), s);
+    const char *other[] = {"/setupfoo", "/setu", "/setup2/", "/Setup", "//setup", "/x/setup", "/status", "/", "/safety/flash", "/safety/", "/safety/statusx", "/safety/stat", "/safety/revert/", "/Safety/status",
                            "//safety/status", "/api/event", "", "/safety/status/../x"};
     for (const char *o : other) TEST_ASSERT_EQUAL_MESSAGE(SC_ROUTE_OTHER, dc_route(o), o);
     // the allow-list as web_idf.cpp composes it: an AP client (peer in the subnet) with the AP up reaches only those two routes
@@ -333,6 +336,174 @@ void test_store_write_failures_leave_sizes_alone() {
     g.failErase = true; TEST_ASSERT_FALSE(wr(t, S1, std::vector<uint8_t>(16, 0xFF)));
 }
 
+// ---- setup code / form field ----
+void test_setup_code_make() {
+    const char *alpha = "abcdefghjkmnpqrstuvwxyz23456789";
+    char a[7], b[7], c[7];
+    memset(a, 'x', 7); dc_setup_code_make(0x12345678u, a);
+    dc_setup_code_make(0x12345678u, b);
+    TEST_ASSERT_EQUAL_STRING(a, b);   // deterministic
+    TEST_ASSERT_EQUAL(6, strlen(a));
+    const uint32_t seeds[] = {0, 1, 2, 3, 0xFFFFFFFFu, 0x80000000u, 0xDEADBEEFu, 12345};
+    std::vector<std::string> seen;
+    for (uint32_t r : seeds) {
+        dc_setup_code_make(r, c);
+        TEST_ASSERT_EQUAL(6, strlen(c));
+        for (int i = 0; i < 6; i++) {
+            TEST_ASSERT_NOT_NULL(strchr(alpha, c[i]));
+            TEST_ASSERT_NULL(strchr("0o1li", c[i]));
+        }
+        for (auto &s : seen) TEST_ASSERT_TRUE(s != c);   // all different
+        seen.push_back(c);
+    }
+    for (uint32_t r = 0; r < 5000; r++) {   // never an ambiguous or foreign character
+        dc_setup_code_make(r * 2654435761u, c);
+        for (int i = 0; i < 6; i++) TEST_ASSERT_TRUE(c[i] && strchr(alpha, c[i]) && !strchr("0o1li", c[i]));
+    }
+}
+void test_setup_code_ok() {
+    TEST_ASSERT_TRUE(dc_setup_code_ok("abc23x", "abc23x"));
+    TEST_ASSERT_TRUE(dc_setup_code_ok("abc23x", "ABC23X"));
+    TEST_ASSERT_TRUE(dc_setup_code_ok("abc23x", "aBc23x"));
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23x", "abc23y"));
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23x", "bbc23x"));
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23x", "abc23"));     // 5
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23x", "abc23xx"));   // 7
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23x", ""));
+    TEST_ASSERT_FALSE(dc_setup_code_ok(nullptr, "abc23x"));
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23x", nullptr));
+    TEST_ASSERT_FALSE(dc_setup_code_ok(nullptr, nullptr));
+    TEST_ASSERT_FALSE(dc_setup_code_ok("", "      "));          // a broken expected code never matches
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23", "abc23x"));     // expected too short
+    TEST_ASSERT_FALSE(dc_setup_code_ok("abc23xy", "abc23x"));   // expected too long
+    char c[7];
+    dc_setup_code_make(99, c);
+    TEST_ASSERT_TRUE(dc_setup_code_ok(c, c));
+}
+static bool ff(const char *body, const char *key, std::string &v, size_t n = 32) {
+    std::vector<char> o(n + 8, 'x');   // canary behind the n bytes
+    bool r = dc_form_field(body, key, o.data(), n);
+    for (size_t i = n; i < o.size(); i++) TEST_ASSERT_EQUAL_CHAR('x', o[i]);
+    v = o.data();
+    if (!r) TEST_ASSERT_EQUAL_STRING("", o.data());
+    return r;
+}
+void test_form_field() {
+    std::string v;
+    TEST_ASSERT_TRUE(ff("ssid=home&pass=secret", "ssid", v)); TEST_ASSERT_EQUAL_STRING("home", v.c_str());
+    TEST_ASSERT_TRUE(ff("ssid=home&pass=secret", "pass", v)); TEST_ASSERT_EQUAL_STRING("secret", v.c_str());
+    // whole-field matching
+    TEST_ASSERT_TRUE(ff("passx=1&pass=2", "pass", v)); TEST_ASSERT_EQUAL_STRING("2", v.c_str());
+    TEST_ASSERT_FALSE(ff("passx=1", "pass", v));
+    TEST_ASSERT_FALSE(ff("x_pass=1", "pass", v));
+    TEST_ASSERT_FALSE(ff("a=1&x_pass=1", "pass", v));
+    TEST_ASSERT_FALSE(ff("a=pass=1", "pass", v));   // inside a value, not a field
+    TEST_ASSERT_FALSE(ff("pass", "pass", v));        // no '='
+    // decoding
+    TEST_ASSERT_TRUE(ff("p=a%2Fb%2fc%26d%3D", "p", v)); TEST_ASSERT_EQUAL_STRING("a/b/c&d=", v.c_str());
+    TEST_ASSERT_TRUE(ff("p=my+net+work&q=1", "p", v)); TEST_ASSERT_EQUAL_STRING("my net work", v.c_str());
+    TEST_ASSERT_TRUE(ff("p=%41%7e%7E", "p", v)); TEST_ASSERT_EQUAL_STRING("A~~", v.c_str());
+    TEST_ASSERT_TRUE(ff("p=%2B", "p", v)); TEST_ASSERT_EQUAL_STRING("+", v.c_str());
+    // empty value, missing key, empty body
+    TEST_ASSERT_TRUE(ff("ssid=home&pass=", "pass", v)); TEST_ASSERT_EQUAL_STRING("", v.c_str());
+    TEST_ASSERT_TRUE(ff("pass=&ssid=home", "pass", v)); TEST_ASSERT_EQUAL_STRING("", v.c_str());
+    TEST_ASSERT_FALSE(ff("ssid=home", "pass", v));
+    TEST_ASSERT_FALSE(ff("", "pass", v));
+    // fit: n includes the NUL
+    TEST_ASSERT_TRUE(ff("p=abcd", "p", v, 5)); TEST_ASSERT_EQUAL_STRING("abcd", v.c_str());
+    TEST_ASSERT_FALSE(ff("p=abcde", "p", v, 5));
+    TEST_ASSERT_FALSE(ff("p=a%2Fcde", "p", v, 5));   // decoded length counts, not the encoded one
+    TEST_ASSERT_TRUE(ff("p=%41%42%43%44", "p", v, 5)); TEST_ASSERT_EQUAL_STRING("ABCD", v.c_str());
+    TEST_ASSERT_TRUE(ff("p=", "p", v, 1));
+    TEST_ASSERT_FALSE(ff("p=a", "p", v, 1));
+    char c = 'x';
+    TEST_ASSERT_FALSE(dc_form_field("p=a", "p", &c, 0)); TEST_ASSERT_EQUAL_CHAR('x', c);   // out_sz 0: untouched
+    // malformed
+    TEST_ASSERT_FALSE(ff("p=abc%", "p", v));
+    TEST_ASSERT_FALSE(ff("p=abc%2", "p", v));
+    TEST_ASSERT_FALSE(ff("p=%g1", "p", v));
+    TEST_ASSERT_FALSE(ff("p=%1g", "p", v));
+    TEST_ASSERT_FALSE(ff("p=%&q=1", "p", v));
+    TEST_ASSERT_FALSE(ff("p=a%00b", "p", v));   // a NUL would cut the credential short
+    TEST_ASSERT_TRUE(ff("p=1&q=%zz", "p", v)); TEST_ASSERT_EQUAL_STRING("1", v.c_str());   // only the asked field is decoded
+    // NULLs
+    TEST_ASSERT_FALSE(dc_form_field(nullptr, "p", &c, 1)); TEST_ASSERT_EQUAL_CHAR('\0', c);
+    TEST_ASSERT_FALSE(dc_form_field("p=1", nullptr, &c, 1));
+    TEST_ASSERT_FALSE(dc_form_field("p=1", "p", nullptr, 4));
+}
+
+// The default zone (patch 0022) is Singapore. SGT-8 passes the rewrite untouched; what the host sends, "<+08>-8", becomes LCL-8: both are UTC+8.
+void test_tz_default_survives() {
+    TEST_ASSERT_EQUAL_STRING("SGT-8", tz("SGT-8").c_str());
+    TEST_ASSERT_EQUAL_STRING("LCL-8", tz("<+08>-8").c_str());
+    setenv("TZ", "SGT-8", 1); tzset();
+    time_t t = 0; struct tm l; localtime_r(&t, &l);
+    TEST_ASSERT_EQUAL(8, l.tm_hour);   // the epoch is 08:00 in Singapore
+    TEST_ASSERT_EQUAL(0, l.tm_isdst);
+}
+
+// ---- the token's second copy ----
+static const char TOK[] = "abcdefghijklmnopqrstuvwxyzABCDEF";   // 32 characters, like makeToken()
+void test_token_valid() {
+    TEST_ASSERT_TRUE(dc_token_valid(TOK));
+    TEST_ASSERT_TRUE(dc_token_valid("0123456789abcdef"));                 // 16: the shortest
+    TEST_ASSERT_FALSE(dc_token_valid("0123456789abcde"));                 // 15
+    TEST_ASSERT_TRUE(dc_token_valid(std::string(64, 'x').c_str()));
+    TEST_ASSERT_FALSE(dc_token_valid(std::string(65, 'x').c_str()));
+    TEST_ASSERT_FALSE(dc_token_valid("0123456789abcde!"));
+    TEST_ASSERT_FALSE(dc_token_valid("0123456789abcde\xc3"));             // not ASCII
+    TEST_ASSERT_FALSE(dc_token_valid(""));
+    TEST_ASSERT_FALSE(dc_token_valid(nullptr));
+}
+void test_token_load() {
+    FakeNvs f; char out[65];
+    memset(out, 'x', sizeof out);
+    TEST_ASSERT_FALSE(dc_token_load(&IO, &f, out));           // nothing stored: out is emptied, the caller mints
+    TEST_ASSERT_EQUAL_CHAR(0, out[0]);
+    f.kv["token"].assign(TOK, TOK + strlen(TOK));             // stored without a NUL, as dc_token_save does
+    TEST_ASSERT_TRUE(dc_token_load(&IO, &f, out));
+    TEST_ASSERT_EQUAL_STRING(TOK, out);
+    f.failGet = true;                                         // unreadable
+    TEST_ASSERT_FALSE(dc_token_load(&IO, &f, out));
+    TEST_ASSERT_EQUAL_CHAR(0, out[0]);
+    f.failGet = false;
+    f.kv["token"].assign(70, 'a');                            // longer than any token: the 64-byte read fails
+    TEST_ASSERT_FALSE(dc_token_load(&IO, &f, out));
+    f.kv["token"].assign(10, 'a');                            // too short
+    TEST_ASSERT_FALSE(dc_token_load(&IO, &f, out));
+    f.kv["token"].assign(TOK, TOK + strlen(TOK)); f.kv["token"][3] = ' ';   // bad character
+    TEST_ASSERT_FALSE(dc_token_load(&IO, &f, out));
+    TEST_ASSERT_EQUAL_CHAR(0, out[0]);
+}
+void test_token_save() {
+    FakeNvs f; char out[65];
+    TEST_ASSERT_FALSE(dc_token_save(&IO, &f, "short"));       // never stores garbage
+    TEST_ASSERT_FALSE(dc_token_save(&IO, &f, nullptr));
+    TEST_ASSERT_EQUAL(0, f.sets);
+    TEST_ASSERT_TRUE(dc_token_save(&IO, &f, TOK));
+    TEST_ASSERT_EQUAL(1, f.sets); TEST_ASSERT_EQUAL(1, f.commits);
+    TEST_ASSERT_TRUE(dc_token_load(&IO, &f, out)); TEST_ASSERT_EQUAL_STRING(TOK, out);
+    TEST_ASSERT_TRUE(dc_token_save(&IO, &f, TOK));            // same token every boot: no flash write
+    TEST_ASSERT_EQUAL(1, f.sets); TEST_ASSERT_EQUAL(1, f.commits);
+    const char *other = "ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvu";
+    TEST_ASSERT_TRUE(dc_token_save(&IO, &f, other));          // a different one replaces it
+    TEST_ASSERT_EQUAL(2, f.sets);
+    TEST_ASSERT_TRUE(dc_token_load(&IO, &f, out)); TEST_ASSERT_EQUAL_STRING(other, out);
+    f.failSet = true;
+    TEST_ASSERT_FALSE(dc_token_save(&IO, &f, TOK));
+    f.failSet = false; f.failCommit = true;
+    TEST_ASSERT_FALSE(dc_token_save(&IO, &f, TOK));
+}
+// What the paired computer sees across a lost settings record: the same token comes back, and a clock that never had one makes one.
+void test_token_survives_lost_record() {
+    FakeNvs f; char out[65];
+    TEST_ASSERT_TRUE(dc_token_save(&IO, &f, TOK));            // first boot: minted, saved to both
+    TEST_ASSERT_TRUE(dc_token_load(&IO, &f, out));            // record lost: deviceBegin() restores from here
+    TEST_ASSERT_EQUAL_STRING(TOK, out);
+    TEST_ASSERT_TRUE(dc_token_save(&IO, &f, out));            // and writes nothing new
+    TEST_ASSERT_EQUAL(1, f.sets);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_tz_rewrite);
@@ -352,5 +523,13 @@ int main() {
     RUN_TEST(test_store_caps);
     RUN_TEST(test_store_read_bounds_and_errors);
     RUN_TEST(test_store_write_failures_leave_sizes_alone);
+    RUN_TEST(test_setup_code_make);
+    RUN_TEST(test_setup_code_ok);
+    RUN_TEST(test_form_field);
+    RUN_TEST(test_tz_default_survives);
+    RUN_TEST(test_token_valid);
+    RUN_TEST(test_token_load);
+    RUN_TEST(test_token_save);
+    RUN_TEST(test_token_survives_lost_record);
     return UNITY_END();
 }

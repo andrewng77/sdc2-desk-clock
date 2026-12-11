@@ -1,0 +1,67 @@
+Settings page: English only (D5). The browser page at "/" still carried a full Ukrainian translation table and two language controls, while
+D5 removed the Ukrainian glyphs from the clock itself: a user who picked "Українська" in the Screen section got a garbled display with no
+obvious way back. Removed: the uk table (2,950 B), the page's own EN/УКР toggle, and the clock-language "Українська" radio. The page
+language is now fixed to 'en' (it was sniffed from navigator.language, so a Ukrainian-locale browser would have indexed a table that no
+longer exists), ui() no longer stores or reflects it, and the Screen section's radio lookup falls back to English instead of dereferencing
+null when a clock's stored lang is "uk". About 3.3 KB of the page's 18,992 B. English UI text is byte-identical.
+diff -ruN a/src/webui.cpp b/src/webui.cpp
+--- a/src/webui.cpp	2026-12-08 14:45:01.108406389 +0800
++++ b/src/webui.cpp	2026-12-08 14:45:01.131567303 +0800
+@@ -32,8 +32,7 @@
+ .it em{color:#A8987C;font-size:12px;font-style:normal;margin-left:auto}.it .pl{color:#D84000;font-weight:700}.it.on{background:#24180A}
+ .st{color:#584A36;font-size:18px;padding:0 2px}.st.on{color:#F0A000}
+ .ok{color:#50C020}.bad{color:#E84030}.hide{display:none}a{color:#F0A000}</style></head>
+-<body><main><h1>Claude Clock<span class="seg"><label><input type="radio" name="ul" value="en" onchange="ui(this.value)"><span>EN</span></label>
+-<label><input type="radio" name="ul" value="uk" onchange="ui(this.value)"><span>УКР</span></label></span></h1>
++<body><main><h1>Claude Clock</h1>
+ <div id="msg"></div>
+ <section id="pair" class="hide"><div class="c"><p data-t="pairIntro"></p><button class="go" onclick="pairStart()" data-t="showCode"></button>
+ <label data-t="code"></label><div class="row"><input id="code" maxlength="6" autocomplete="off" style="text-transform:uppercase">
+@@ -54,7 +53,7 @@
+ <div class="row" style="margin-top:8px"><button onclick="playAll()" data-t="all"></button><button onclick="unpin()" data-t="unpin"></button></div>
+ <button class="w" onclick="reset()" data-t="reset"></button></div>
+ <h2 data-t="screen"></h2><div class="c"><label data-t="lang"></label><div class="seg">
+-<label><input type="radio" name="lang" value="en"><span>English</span></label><label><input type="radio" name="lang" value="uk"><span>Українська</span></label></div>
++<label><input type="radio" name="lang" value="en"><span>English</span></label></div>
+ <label data-t="face"></label><div class="seg" id="faces"></div>
+ <label><span data-t="bDay"></span> <b id="bdv"></b>%</label><input id="bd" type="range" min="5" max="100" oninput="bdv.textContent=this.value">
+ <label><span data-t="bNight"></span> <b id="bnv"></b>%</label><input id="bn" type="range" min="5" max="100" oninput="bnv.textContent=this.value">
+@@ -86,25 +85,12 @@
+ off:'off',saved:'Saved',err:'Error: ',keySet:'A key is set (hidden). Type a new one to replace it, or "off" to remove.',noKey:'No key: weather is off.',
+ tokSet:'A token is set (hidden). Type a new one to replace it, or "off" to remove.',noTok:'No token.',
+ loc:'Location: ',pinned:'kept: ',until:' until ',codeShown:'The code is on the clock screen.',wrong:'Wrong code',
+-locked:'Too many wrong codes: restart the clock',notFound:'City not found',playing:'▶ '},
+-uk:{pairIntro:'Підключи цей браузер до годинника: натисни кнопку, годинник покаже код, введи його тут.',showCode:'Показати код на годиннику',
+-code:'Код з екрана годинника',connect:'Підключити',anim:'Анімація',mRandom:'Випадкові',fav:'Тільки обрані',groups:'Групи у випадковому виборі',
+-daily:'Щодня',weekend:'Вихідні',rare:'Рідкісні',holiday:'Свята',event:'Події',freq:'Як часто маскот щось робить',calm:'Спокійно',normal:'Звичайно',lively:'Жваво',
+-pick:'Пошук',listHint:'Тап по рядку грає анімацію зараз, зірочка додає в обрані.',keep:'Тримати вибрану',always:'завжди',minutes:'хвилин',hours:'годин',
+-keepBtn:'Тримати: ',all:'▶ Усі по черзі',unpin:'Не тримати',reset:'Скинути налаштування анімації',resetDone:'Налаштування анімації скинуто',
+-screen:'Екран',lang:'Мова',face:'Циферблат',faces:['Класичний','Мінімальний','Піксельний','Сегментний','Перекидний','Термінал','Двійковий'],
+-bDay:'Яскравість вдень',bNight:'Яскравість вночі',sleep:'Нічні години (нічний екран)',never:'Ніколи не засинати',save:'Зберегти',weather:'Погода',
+-key:'Ключ OpenWeather (безкоштовний, openweathermap.org)',city:'Місто',find:'Знайти',alerts:'Повітряна тривога',
+-atok:'Токен alerts.in.ua: дрони / ракети, загроза, тривога частково',alertsHint:'Токен: alerts.in.ua/api-request. Рівні видно, поки на комп’ютері працює Claude Code; без нього годинник показує лише, чи є тривога. Дані довідкові: орієнтуйся на офіційні джерела.',
+-off:'вимкнено',saved:'Збережено',err:'Помилка: ',keySet:'Ключ задано (прихований). Введи новий, щоб замінити, або "off", щоб прибрати.',noKey:'Ключа немає: погода вимкнена.',
+-tokSet:'Токен задано (прихований). Введи новий, щоб замінити, або "off", щоб прибрати.',noTok:'Токена немає.',
+-loc:'Місце: ',pinned:'тримається: ',until:' до ',codeShown:'Код на екрані годинника.',wrong:'Невірний код',
+-locked:'Забагато невірних кодів: перезапусти годинник',notFound:'Місто не знайдено',playing:'▶ '}};
++locked:'Too many wrong codes: restart the clock',notFound:'City not found',playing:'▶ '}};
+ const st=(()=>{try{return localStorage}catch(e){const m={};return{getItem:k=>m[k]??null,setItem:(k,v)=>m[k]=v,removeItem:k=>delete m[k]}}})();
+-let L=st.getItem('ul')||((navigator.language||'').startsWith('uk')?'uk':'en'),tok=st.getItem('tok')||'',S={},scenes=[],A={fav:0,groups:31,freq:1,bits:[]},sel='';
++let L='en',tok=st.getItem('tok')||'',S={},scenes=[],A={fav:0,groups:31,freq:1,bits:[]},sel='';
+ const $=id=>document.getElementById(id),t=k=>T[L][k]||k;
+-function ui(l){L=l;st.setItem('ul',l);document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
+-document.querySelector('[name=ul][value='+l+']').checked=true;if(S.fw)fill()}
++function ui(l){L=l;document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
++if(S.fw)fill()}
+ function msg(s,ok){$('msg').textContent=s;$('msg').className=ok?'ok':'bad';if(ok)setTimeout(()=>{if($('msg').textContent==s)$('msg').textContent=''},3000)}
+ async function api(p,body){const r=await fetch(p,{method:body===undefined?'GET':'POST',headers:{'X-Clock-Token':tok},body:body===undefined?undefined:JSON.stringify(body)});
+ if(r.status==401){tok='';st.removeItem('tok');show();throw new Error('token')}
+@@ -140,7 +126,7 @@
+ const h=[...Array(24).keys()].map(i=>[i,(i<10?'0':'')+i+':00']);opts($('nf'),h);opts($('nt'),h);
+ const nn=(S.night||'23-7').split('-');$('never').checked=S.night=='off';$('nf').value=S.night=='off'?23:nn[0];$('nt').value=S.night=='off'?7:nn[1];
+ const b=(S.bright||'80/20').split('/');$('bd').value=b[0];$('bn').value=b[1];bdv.textContent=b[0];bnv.textContent=b[1];
+-document.querySelector('[name=lang][value='+S.lang+']').checked=true;
++(document.querySelector('[name=lang][value='+S.lang+']')||document.querySelector('[name=lang][value=en]')).checked=true;
+ $('owmNow').textContent=S.owm?t('keySet'):t('noKey');$('locNow').textContent=S.loc?t('loc')+S.loc:'';$('atokNow').textContent=S.atok?t('tokSet'):t('noTok');
+ opts($('region'),[['',t('off')]].concat(R.map(r=>[r,r])));$('region').value=S.region||'';
+ $('foot').innerHTML='v'+S.fw+' · <a href="/status">status</a>'}

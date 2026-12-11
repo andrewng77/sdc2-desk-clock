@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from contextlib import redirect_stdout
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import backup, install
+import backup, install, set_wifi
 
 
 def make_img(project=b"deskclock", version=b"0.1", n=100, sha=b"\x11\x22\x33\x44" + b"\0" * 28):
@@ -36,7 +36,7 @@ def make_flash():
 
 
 FLASH = make_flash()
-state = {"fail_once": True, "reverted": False, "project": "deskclock-backup", "version": "SDC2 V1.2.0", "uploaded": False, "upload": (200, b"OK"), "safety": None, "flash_hits": 0}
+state = {"fail_once": True, "reverted": False, "project": "deskclock-backup", "version": "SDC2 V1.2.0", "uploaded": False, "upload": (200, b"OK"), "safety": None, "flash_hits": 0, "set": {}, "token": "goodtoken"}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -50,7 +50,12 @@ class Fake(BaseHTTPRequestHandler):
         if self.path == "/status":
             return self.send(200, json.dumps({"project": state["project"], "version": "0.1", "timer_ms_left": 500000}).encode())
         if self.path == "/version":
+            if state["version"] is None: return self.send(404, b"")
             return self.send(200, state["version"].encode(), "text/plain")
+        if self.path.startswith("/api/set"):
+            q = dict(kv.split("=", 1) for kv in self.path.split("?")[1].split("&"))
+            state["set"][q["key"]] = q["value"]
+            return self.send(200, b"{}")
         if self.path.startswith("/flash"):
             state["flash_hits"] += 1
             q = dict(kv.split("=") for kv in self.path.split("?")[1].split("&"))
@@ -64,6 +69,12 @@ class Fake(BaseHTTPRequestHandler):
         if self.path == "/revert":
             state["reverted"] = True
             return self.send(200, b"{}")
+        if self.path == "/safety/revert":
+            if self.headers.get("X-Clock-Token") != state["token"]:
+                return self.send(401, b"unauthorized")
+            state["reverted"] = True
+            state["version"] = "SDC2 V1.2.0"
+            return self.send(200, b'{"reverting":true}')
         if self.path == "/update_ota":
             self.rfile.read(int(self.headers["Content-Length"]))
             state["uploaded"] = True
@@ -75,7 +86,7 @@ class T(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.srv = HTTPServer(("127.0.0.1", 0), Fake)
-        backup.PORT = install.PORT = cls.srv.server_port
+        backup.PORT = install.PORT = set_wifi.PORT = cls.srv.server_port
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
 
     @classmethod
@@ -242,6 +253,79 @@ class T(unittest.TestCase):
                 self.assertIn("NOT sent back", out.getvalue())
         finally:
             FLASH = good
+
+
+    # ---- set_wifi.py: moving a clock to another network without opening the case ----
+
+    def _run_set_wifi(self, argv, answers):
+        """Run main() with the prompts answered from `answers`; returns (exit code or None, stdout)."""
+        state["set"] = {}
+        state["reverted"] = False
+        it = iter(answers)
+        out = io.StringIO()
+        code = None
+        with mock.patch.object(sys, "argv", ["set_wifi.py"] + argv), \
+             mock.patch.object(sys.stdin, "isatty", lambda: True), \
+             mock.patch("builtins.input", lambda *a: next(it)), \
+             mock.patch("getpass.getpass", lambda *a: next(it)), \
+             mock.patch.object(set_wifi, "wait_for_stock", lambda ip, seconds=90: "SDC2 V1.2.0"), \
+             redirect_stdout(out):
+            try:
+                set_wifi.main()
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def test_set_wifi_refuses_a_hostname(self):
+        code, _ = self._run_set_wifi(["--ip", "clock.local"], [])
+        self.assertEqual(code, 1)
+
+    def test_set_wifi_wrong_token_changes_nothing(self):
+        state["version"] = None   # our firmware: no stock /version
+        code, _ = self._run_set_wifi(["--ip", "127.0.0.1", "--yes"], ["HomeNet", "secretpass", "wrongtoken"])
+        self.assertEqual(code, 1)
+        self.assertFalse(state["reverted"])
+        self.assertEqual(state["set"], {})
+
+    def test_set_wifi_reverts_then_sets_the_network(self):
+        state["version"] = None
+        code, out = self._run_set_wifi(["--ip", "127.0.0.1", "--yes"], ["HomeNet", "secretpass", "goodtoken"])
+        self.assertIsNone(code)
+        self.assertTrue(state["reverted"])
+        self.assertEqual(state["set"].get("ssid"), "HomeNet")
+        self.assertEqual(state["set"].get("password"), "secretpass")
+        self.assertNotIn("secretpass", out)   # the password is never printed
+
+    def test_set_wifi_rejects_a_short_password(self):
+        state["version"] = "SDC2 V1.2.0"   # already on stock: no token needed
+        code, _ = self._run_set_wifi(["--ip", "127.0.0.1", "--yes"], ["HomeNet", "short"])
+        self.assertEqual(code, 1)
+        self.assertEqual(state["set"], {})
+
+    def test_set_wifi_allows_an_open_network(self):
+        state["version"] = "SDC2 V1.2.0"
+        code, _ = self._run_set_wifi(["--ip", "127.0.0.1", "--yes"], ["OpenNet", ""])
+        self.assertIsNone(code)
+        self.assertEqual(state["set"].get("ssid"), "OpenNet")
+        self.assertEqual(state["set"].get("password"), "")
+
+
+    def test_set_wifi_without_a_terminal_explains_itself(self):
+        """Run with no TTY (a pipe, an agent's shell): it must say so, not raise EOFError from input()."""
+        state["version"] = "SDC2 V1.2.0"
+        state["set"] = {}
+        err = io.StringIO()
+        code = None
+        with mock.patch.object(sys, "argv", ["set_wifi.py", "--ip", "127.0.0.1"]), \
+             mock.patch.object(sys.stdin, "isatty", lambda: False), \
+             contextlib.redirect_stderr(err), redirect_stdout(io.StringIO()):
+            try:
+                set_wifi.main()
+            except SystemExit as e:
+                code = e.code
+        self.assertEqual(code, 1)
+        self.assertIn("needs a terminal", err.getvalue())
+        self.assertEqual(state["set"], {})
 
 
 if __name__ == "__main__":

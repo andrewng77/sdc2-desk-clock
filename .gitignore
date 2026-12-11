@@ -27,3 +27,6 @@ clock-backup-*
 *.sha256
 __pycache__/
 sim/state-festive/
+
+# private working files: release clone, assets, previews, references (never committed or exported)
+work/

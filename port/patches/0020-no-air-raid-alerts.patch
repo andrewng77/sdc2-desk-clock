@@ -1,0 +1,781 @@
+Remove the air-raid alert feature (owner decision, Singapore gift clocks). The firmware polled http://ubilling.net.ua/aerialalerts/ every 30 s whenever the
+`region` setting was non-empty (about 2,880 requests a day to a Ukrainian server); the owner does not want the feature.
+  fetch.cpp/.h   fetchAlert(), its schedule (nextAlert, ALERT_EVERY/RETRY), the alertCode diagnostic and the region test in fetchTick() are gone.
+  info.h/.cpp    AlertLevel/isAlert, jsonKey, parseAlertTail, parseStamp, parseAlerts, Info::onAlert/onAlertLevel/setRegion/alertsOff/alert/alertsUnknown/
+                 alertEnded/track, the threat/partial/drone/alert cards (tones 1, 2, 5, 6) and the " область" -> " обл." region shortening.
+                 (parseStamp only existed to read the alert feed's "changed" time.)
+  api.cpp        /status no longer reports alerts/alert/alert_code; POST /api/info ignores {"alert"}; POST /api/settings no longer takes region or atok
+                 (an unknown key is skipped, so an old host that still sends them gets a plain 200).
+  webui.cpp      the alert section of the settings page, together with its `const R=[...]` oblast array and every JS reference to it
+                 (region/atok/saveAl/atokNow/tokSet/noTok); the page's script still parses (checked with node --check).
+  screens.cpp, main.cpp   the red/amber "!" pill and the grey "?" (alerts unknown) are gone, the card tones 5/6 and the alert-wins branch, setRegion(), setAlert().
+Deliberately NOT touched (out of this patch's scope): settings.cpp/.h and device.cpp/.h keep the `region` and `atok` fields and their accessors. The record
+is `key=value` with unknown keys skipped (settings.cpp parse loop), and these two keys are still read and written back, so an existing record stays valid
+either way and nothing is lost on a downgrade. They are now unused. i18n.cpp (T_ALERT*), scenetitles.cpp and scenes_a/b/c.cpp keep the "alert" and
+"all-clear" scenes: nothing sets SceneCtx.alert / alertEnded any more, so they can never play, but their scene rows (and so every scene index) stay put.
+Model::setAlert() and idle.cpp's urgent() stay for the same reason.
+Tests (amended here, same mechanism as 0015/0019). test_info 24 -> 15; every removed test covered only alerts:
+  test_json_key_escapes_like_the_api              jsonKey() (ubilling key escaping)
+  test_alerts_by_region                           parseAlerts / parseAlertTail on the ubilling body
+  test_alert_takes_the_card_and_counts_minutes    the alert card and its duration
+  test_alert_end_feeds_the_all_clear_scene_for_10_min   alertEnded()
+  test_alert_level_from_the_mac_overrides_for_3_min    onAlertLevel (alerts.in.ua via the computer)
+  test_threat_and_partial_levels                  threat / partial cards
+  test_stale_alert_source_is_not_an_alert         alert freshness
+  test_alerts_unknown_when_the_source_is_silent   alertsUnknown()
+  test_alert_duration_from_the_source_survives_a_restart   parseStamp + alert duration
+Reworked, not deleted: test_alert_wins_over_a_meeting is now test_meeting_off_when_the_calendar_is_switched_off (its real subject: onMeetings(nullptr, 0)
+clears the meeting; it also asserts the pinned blue card during the meeting). test_message_takes_the_card_for_a_while lost only its last four lines
+("an alert wins over a message"). test_idle / test_scenes / test_model keep their alert assertions: they exercise the scene engine (SceneCtx.alert, the "alert"
+scene, Model::setAlert), which is untouched.
+
+diff -ruN -x '*.orig' -x .stamp a/lib/model/info.cpp b/lib/model/info.cpp
+--- a/lib/model/info.cpp	2026-12-10 20:53:59.413724971 +0800
++++ b/lib/model/info.cpp	2026-12-10 20:57:24.537678382 +0800
+@@ -188,69 +188,8 @@
+     return InfoIcon::Cloud;
+ }
+ 
+-std::string jsonKey(const std::string &s) {
+-    std::string o = "\"";
+-    for (size_t i = 0; i < s.size();) {
+-        unsigned char c = s[i];
+-        uint32_t cp;
+-        int n;
+-        if (c < 0x80) { o += char(c); i++; continue; }
+-        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 1; }
+-        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 2; }
+-        else { i++; continue; }  // 4-byte / broken: not in region names
+-        for (int k = 1; k <= n && i + k < s.size(); k++) cp = (cp << 6) | (uint8_t(s[i + k]) & 0x3F);
+-        i += n + 1;
+-        char b[8];
+-        snprintf(b, sizeof b, "\\u%04x", unsigned(cp));
+-        o += b;
+-    }
+-    return o + "\":";
+-}
+-
+-int parseAlertTail(const std::string &tail, std::string *changed) {
+-    size_t i = tail.find("\"alertnow\":");
+-    if (i == std::string::npos || i > 40) return -1;
+-    i += 11;
+-    int r = tail.compare(i, 4, "true") == 0 ? 1 : tail.compare(i, 5, "false") == 0 ? 0 : -1;
+-    if (changed) {
+-        changed->clear();
+-        size_t c = tail.find("\"changed\":\"");
+-        if (c != std::string::npos) {
+-            size_t e = tail.find('"', c + 11);
+-            if (e != std::string::npos) *changed = tail.substr(c + 11, e - c - 11);
+-        }
+-    }
+-    return r;
+-}
+-
+-bool parseStamp(const std::string &s, int &y, int &mo, int &d, int &h, int &mi, int &se) {
+-    return s.size() == 19 && sscanf(s.c_str(), "%4d-%2d-%2d %2d:%2d:%2d", &y, &mo, &d, &h, &mi, &se) == 6 && mo >= 1 &&
+-           mo <= 12 && d >= 1 && d <= 31 && h < 24 && mi < 60 && se < 61;
+-}
+-
+-bool parseAlerts(const std::string &json, const std::string &region, bool &active) {
+-    size_t i = json.find(jsonKey(region));
+-    if (i == std::string::npos) return false;
+-    int r = parseAlertTail(json.substr(i + jsonKey(region).size(), 80));
+-    if (r < 0) return false;
+-    active = r == 1;
+-    return true;
+-}
+-
+-
+ void Info::onWeather(const WeatherNow &w, uint32_t now) { wx_ = w; wxAt_ = now; hasWx_ = true; }
+ 
+-void Info::onAlert(bool active, uint32_t now, uint32_t sinceEpoch) {
+-    ubOn_ = active;
+-    ubAt_ = now;
+-    hasUb_ = true;
+-    if (!active) srcSince_ = 0;
+-    else if (sinceEpoch && !srcSince_) srcSince_ = sinceEpoch;  // kept for the whole alert
+-    track(now);
+-}
+-
+-void Info::onAlertLevel(AlertLevel l, uint32_t now) { mac_ = l; macAt_ = now; hasMac_ = true; track(now); }
+-
+ void Info::day(int dayKey) {
+     if (dayKey == day_) return;
+     day_ = dayKey;
+@@ -306,50 +245,9 @@
+     return tr(T_COMMIT5);
+ }
+ 
+-bool Info::alertsUnknown(uint32_t now) const {
+-    if (region_.empty() || now < ALERT_FRESH_MS) return false;
+-    bool ub = hasUb_ && now - ubAt_ < ALERT_FRESH_MS, mac = hasMac_ && now - macAt_ < MAC_LEVEL_MS;
+-    return !ub && !mac;
+-}
+-
+-AlertLevel Info::alert(uint32_t now) const {
+-    if (hasMac_ && now - macAt_ < MAC_LEVEL_MS) return mac_;
+-    if (hasUb_ && now - ubAt_ < ALERT_FRESH_MS && ubOn_) return AlertLevel::Alert;
+-    return AlertLevel::None;
+-}
+-
+-void Info::track(uint32_t now) {
+-    bool on = isAlert(alert(now));
+-    if (on && !on_) { since_ = now; ended_ = false; }
+-    if (!on && on_) { endedAt_ = now; ended_ = true; }
+-    on_ = on;
+-}
+-
+ Info::Card Info::card(uint32_t now, int dayKey, uint32_t epoch) const {
+-    AlertLevel a = alert(now);
+     Card c;
+-    if (a == AlertLevel::Threat) {  // yellow level: no duration, the alert may not come
+-        c.icon = InfoIcon::Siren;
+-        c.line1 = tr(T_ALERT_THREAT);
+-        c.line2 = region_;
+-        size_t o = c.line2.find(" область");
+-        if (o != std::string::npos) c.line2 = c.line2.substr(0, o) + " обл.";
+-        c.tone = 5;
+-        return c;
+-    }
+-    if (a != AlertLevel::None) {
+-        Txt t = a == AlertLevel::Drone ? T_ALERT_DRONE : a == AlertLevel::Missile ? T_ALERT_MISSILE
+-              : a == AlertLevel::Partial ? T_ALERT_PARTIAL : T_ALERT;
+-        c.icon = InfoIcon::Siren;
+-        long secs = epoch && srcSince_ && srcSince_ <= epoch ? long(epoch - srcSince_) : long((now - since_) / 1000);
+-        c.line1 = std::string(tr(t)) + " " + resetShort(secs, secs >= 86400);  // a day or more: in days
+-        c.line2 = region_;
+-        size_t o = c.line2.find(" область");  // "Дніпропетровська область" -> "Дніпропетровська обл."
+-        if (o != std::string::npos) c.line2 = c.line2.substr(0, o) + " обл.";
+-        c.tone = a == AlertLevel::Drone ? 1 : a == AlertLevel::Partial ? 6 : 2;
+-        return c;
+-    }
+-    if (!msg_.empty() && now - msgAt_ < msgFor_) {  // after an alert, before everything else
++    if (!msg_.empty() && now - msgAt_ < msgFor_) {  // before everything else
+         c.icon = InfoIcon::Message;
+         c.line1 = msg_;
+         c.line2 = msgDetail_;
+diff -ruN -x '*.orig' -x .stamp a/lib/model/info.h b/lib/model/info.h
+--- a/lib/model/info.h	2026-12-10 20:53:59.409724992 +0800
++++ b/lib/model/info.h	2026-12-10 20:57:19.721697787 +0800
+@@ -1,16 +1,11 @@
+-// Stage 2 info: weather (OpenWeather, fetched by the clock), air-raid alert (ubilling, fetched by the clock;
+-// level from alerts.in.ua via the Mac), tokens used today (from the Mac) and the one-line info card. Pure logic.
++// Stage 2 info: weather (OpenWeather, fetched by the clock), tokens used today (from the Mac) and the one-line info card. Pure logic.
++// (The air-raid alert source was removed by patch 0020: nothing here fetches from or talks to an alert service.)
+ #pragma once
+ #include <stdint.h>
+ #include <string>
+ #include "scene.h"
+ #include "forecast.h"
+ 
+-// Alert: on, level unknown (ubilling). From alerts.in.ua (via the computer): Drone / Missile (whole oblast), Partial
+-// (only some districts / hromadas), Threat (yellow level: a possible alert, not an alert yet).
+-enum class AlertLevel : uint8_t { None, Alert, Drone, Missile, Threat, Partial };
+-inline bool isAlert(AlertLevel l) { return l != AlertLevel::None && l != AlertLevel::Threat; }
+-
+ struct WeatherNow {
+     int id = 0;          // OpenWeather condition id (2xx storm ... 800 clear, 80x clouds)
+     int temp = 0;        // °C, rounded
+@@ -36,13 +31,6 @@
+ Weather precipOf(int owmId);
+ std::string forecastHour(int hour);  // forecast steps are whole hours: "18" (uk: "дощ о 18"), "18h" (en)  // Rain / Snow / Storm for a forecast step, else Unknown
+ 
+-// ubilling keys are JSON-escaped ("м. К..."): the exact text to look for, quotes and colon included.
+-std::string jsonKey(const std::string &utf8);
+-int parseAlertTail(const std::string &tail, std::string *changed = nullptr);  // 1 alert, 0 none, -1 unreadable; changed: "2026-11-26 13:12:47"
+-bool parseStamp(const std::string &s, int &y, int &mo, int &d, int &h, int &mi, int &se);  // "YYYY-MM-DD hh:mm:ss"
+-bool parseAlerts(const std::string &json, const std::string &region, bool &active);  // false: region not found
+-
+-
+ // "Today with Claude" counters, kept across restarts by the device (RTC memory).
+ struct TodaySnap {
+     int32_t day;
+@@ -71,23 +59,19 @@
+ 
+ class Info {
+   public:
+-    static constexpr uint32_t WEATHER_FRESH_MS = 3600000, FORECAST_FRESH_MS = 3u * 3600000u, ALERT_FRESH_MS = 300000, MAC_LEVEL_MS = 180000,
+-                              ENDED_SHOW_MS = 600000, CARD_STEP_MS = 5000;
++    static constexpr uint32_t WEATHER_FRESH_MS = 3600000, FORECAST_FRESH_MS = 3u * 3600000u, CARD_STEP_MS = 5000;
+     void onWeather(const WeatherNow &w, uint32_t now);
+-    void onAlert(bool active, uint32_t now, uint32_t sinceEpoch = 0);  // ubilling answer; sinceEpoch: when it began (source)
+     // Next precipitation within the forecast (Unknown: dry ahead); hm = its local start time "18:00".
+     void onForecast(Weather kind, uint32_t atEpoch, const std::string &hm, uint32_t now);
+     // Next days (min / max / condition), one card each after the weather card while fresher than FC_DAYS_FRESH_MS.
+     static constexpr uint32_t FC_DAYS_FRESH_MS = 6u * 3600000u;
+     void onForecastDays(const FcDay *d, int n, uint32_t now);
+     void forecastDaysOff() { nFcDays_ = 0; }
+-    void onAlertLevel(AlertLevel l, uint32_t now);        // from the Mac (alerts.in.ua): wins while fresh
+     // "Today with Claude" (dayKey = month * 32 + day; a new day starts from zero). onBusy is called about once a
+     // second: the time since the previous call counts when Claude was busy (gaps over a minute do not count).
+     void onBusy(bool busy, uint32_t now, int dayKey);
+     void onAnswer(int dayKey);
+     void onCommit(int dayKey);
+-    void setRegion(const std::string &r) { region_ = r; }
+     static constexpr int MAX_MEETINGS = 8, SOON_MIN = 10;
+     void onMeetings(const Meeting *m, int n);           // replaces the list (n = 0: calendar off / nothing ahead)
+     int meetingSoonMin(uint32_t epoch) const;           // minutes to the next meeting when <= 10, else -1
+@@ -99,27 +83,20 @@
+     bool messageOn(uint32_t now) const { return !msg_.empty() && now - msgAt_ < msgFor_; }  // a say-message is pinned on the card
+     WeekLog &week() { return week_; }
+     void setDay(int32_t dayNum, int wday) { dayNum_ = dayNum; wday_ = wday; }  // local day number, 0 = Sunday
+-    void alertsOff() { hasUb_ = hasMac_ = on_ = ended_ = false; }  // region cleared: no alert, no all-clear
+ 
+     bool hasWeather(uint32_t now) const { return hasWx_ && now - wxAt_ < WEATHER_FRESH_MS; }
+     const WeatherNow &weatherNow() const { return wx_; }
+     Weather weather(uint32_t now) const { return hasWeather(now) ? weatherKind(wx_) : Weather::Unknown; }
+-    AlertLevel alert(uint32_t now) const;
+-    // Region set but no source answered for ALERT_FRESH_MS (after the same grace from boot): alerts can't be trusted.
+-    bool alertsUnknown(uint32_t now) const;
+-    bool alertEnded(uint32_t now) const { return ended_ && now - endedAt_ < ENDED_SHOW_MS; }
+ 
+     struct Card {
+         InfoIcon icon = InfoIcon::None;
+         std::string line1, line2;  // line1 empty: no card
+-        uint8_t tone = 0;  // 0 normal, 1 amber (drones), 2 red (alert / missiles), 3 blue (meeting), 4 green (message),
+-                           // 5 yellow (threat), 6 dark red (partial alert)
++        uint8_t tone = 0;  // 0 normal, 3 blue (meeting), 4 green (message)
+         uint8_t items = 0, index = 0;  // rotation dots: how many, which one is shown (0 items: no dots)
+     };
+     Card card(uint32_t now, int dayKey, uint32_t epoch = 0) const;  // epoch 0: time unknown (no meetings)
+ 
+   private:
+-    void track(uint32_t now);  // alert start / end from the effective level
+     WeatherNow wx_;
+     Weather fcKind_ = Weather::Unknown;
+     uint32_t fcAt_ = 0, fcRx_ = 0;
+@@ -127,16 +104,13 @@
+     uint8_t nFcDays_ = 0;
+     uint32_t fcDaysAt_ = 0;
+     int fcHour_ = -1;
+-    uint32_t wxAt_ = 0, ubAt_ = 0, macAt_ = 0, since_ = 0, endedAt_ = 0;
+-    uint32_t srcSince_ = 0;  // alert start by the source (epoch), 0 unknown
+-    bool hasWx_ = false, hasUb_ = false, hasMac_ = false, ubOn_ = false, on_ = false, ended_ = false;
+-    AlertLevel mac_ = AlertLevel::None;
++    uint32_t wxAt_ = 0;
++    bool hasWx_ = false;
+     void day(int dayKey);
+     int day_ = -1;
+     uint32_t busyMs_ = 0, lastBusyCall_ = 0;
+     bool busyCalled_ = false, prevBusy_ = false;
+     int answers_ = 0, commits_ = 0;
+-    std::string region_;
+     WeekLog week_;
+     std::string msg_, msgDetail_;
+     uint32_t msgAt_ = 0, msgFor_ = 0;
+diff -ruN -x '*.orig' -x .stamp a/src/api.cpp b/src/api.cpp
+--- a/src/api.cpp	2026-12-10 20:53:59.413724971 +0800
++++ b/src/api.cpp	2026-12-10 20:57:54.637673092 +0800
+@@ -162,12 +162,7 @@
+         uint32_t now = millis();
+         const Info &in = infoState();
+         doc["weather"] = !*deviceOwm() ? "off" : in.hasWeather(now) ? String(weatherText(in.weatherNow()).c_str()) : String("waiting");
+-        doc["alerts"] = *deviceRegion() ? deviceRegion() : "off";  // region name, never the key
+-        static const char *const LV[] = {"none", "alert", "drone", "missile", "threat", "partial"};
+-        doc["alert"] = LV[int(in.alert(now))];
+-        if (*deviceRegion() && in.alertsUnknown(now)) doc["alert"] = "unknown";
+         doc["wx_code"] = fetchDiag().wxCode;
+-        doc["alert_code"] = fetchDiag().alertCode;
+         doc["fc_code"] = fetchDiag().fcCode;
+         Info::Card c = in.card(now, (lt.month) * 32 + lt.day, lt.synced ? uint32_t(time(nullptr)) : 0);
+         doc["card"] = String(c.line1.c_str()) + " / " + c.line2.c_str();
+@@ -199,11 +194,10 @@
+     srv->send(200, "application/json", body);
+ }
+ 
+-static void handleInfo() {  // {"meetings": [{s, e, t, hm}]} from the computer's calendar; {"alert": "..."} (later)
++static void handleInfo() {  // {"meetings": [{s, e, t, hm}]} from the computer's calendar
+     if (!authorized()) return;
+     JsonDocument doc;
+     if (!parseBody(doc)) return;
+-    uint32_t now = millis();
+     if (doc["meetings"].is<JsonArrayConst>()) {
+         Meeting ms[Info::MAX_MEETINGS];
+         int n = 0;
+@@ -216,13 +210,6 @@
+         }
+         infoState().onMeetings(ms, n);
+     }
+-    if (doc["alert"].is<const char *>() && *deviceRegion()) {
+-        String a = doc["alert"].as<const char *>();
+-        AlertLevel l = a == "drone" ? AlertLevel::Drone : a == "missile" ? AlertLevel::Missile
+-                     : a == "alert" ? AlertLevel::Alert : a == "threat" ? AlertLevel::Threat
+-                     : a == "partial" ? AlertLevel::Partial : AlertLevel::None;
+-        infoState().onAlertLevel(l, now);
+-    }
+     ok();
+ }
+ 
+@@ -242,21 +229,20 @@
+         srv->send(400, "application/json", "{\"error\":\"birthday\"}");
+         return;
+     }
+-    // weather / alerts: "" switches the source off
++    // weather: "" switches the source off
+     struct F { const char *key; bool (*set)(const String &); } fields[] = {
+-        {"owm", deviceSetOwm}, {"loc", deviceSetLoc}, {"region", deviceSetRegion}};
++        {"owm", deviceSetOwm}, {"loc", deviceSetLoc}};
+     for (const F &f : fields) {
+         if (!doc[f.key].is<const char *>()) continue;
+         if (!f.set(doc[f.key].as<const char *>())) {
+             srv->send(400, "application/json", String("{\"error\":\"") + f.key + "\"}");
+             return;
+         }
+-        if (!strcmp(f.key, "region") && !*deviceRegion()) infoState().alertsOff();
+         fetchSoon();
+     }
+     struct P { const char *key; bool (*set)(const String &); } prefs[] = {
+         {"night", deviceSetNight}, {"bright", deviceSetBright}, {"face", deviceSetFace}, {"pin", deviceSetPin},
+-        {"anim", deviceSetAnim}, {"atok", deviceSetAlertsToken}};
++        {"anim", deviceSetAnim}};
+     for (const P &f : prefs) {
+         if (!doc[f.key].is<const char *>()) continue;
+         if (!f.set(doc[f.key].as<const char *>())) {
+diff -ruN -x '*.orig' -x .stamp a/src/fetch.cpp b/src/fetch.cpp
+--- a/src/fetch.cpp	2026-12-10 20:53:59.405725009 +0800
++++ b/src/fetch.cpp	2026-12-10 20:57:46.317676414 +0800
+@@ -9,9 +9,8 @@
+ #include "slideshow.h"
+ 
+ static Info info;
+-static uint32_t nextWx = 10000, nextAlert = 5000, nextFc = 20000;  // first fetch a few seconds after boot
+-static const uint32_t WX_EVERY = 15u * 60000u, WX_RETRY = 5u * 60000u, ALERT_EVERY = 30000, ALERT_RETRY = 60000,
+-                      FC_EVERY = 60u * 60000u, FC_RETRY = 10u * 60000u;
++static uint32_t nextWx = 10000, nextFc = 20000;  // first fetch a few seconds after boot
++static const uint32_t WX_EVERY = 15u * 60000u, WX_RETRY = 5u * 60000u, FC_EVERY = 60u * 60000u, FC_RETRY = 10u * 60000u;
+ static const uint16_t TIMEOUT_MS = 2500;
+ // 5-day forecast (port): first fetch after the first weather answer, then every 3 h; a failure retries after 5 min, doubling to 1 h.
+ static uint32_t nextDays = 0, daysRetry = 5u * 60000u, wxKey = 0;
+@@ -31,7 +30,7 @@
+ 
+ void fetchSoon() {  // settings changed; 3 s later: claude-clock has just asked the same source (limit 2 req/s per address)
+     uint32_t now = millis();
+-    nextWx = nextAlert = now + 3000;
++    nextWx = now + 3000;
+     nextFc = now + 6000;
+     if (wxHash() != wxKey) { wxKey = wxHash(); infoState().forecastDaysOff(); }  // another key or place: the days on show are the old one's
+     if (!*deviceOwm() || !*deviceLoc()) { daysArmed = false; infoState().forecastDaysOff(); }  // weather off
+@@ -126,46 +125,11 @@
+     else { nextDays = now + daysRetry; daysRetry = daysRetry * 2 > DAYS_RETRY_MAX ? DAYS_RETRY_MAX : daysRetry * 2; }
+ }
+ 
+-static void fetchAlert(uint32_t now) {
+-    WiFiClient cl;
+-    HTTPClient http;
+-    http.setTimeout(TIMEOUT_MS);
+-    bool ok = false;
+-    int code = http.begin(cl, "http://ubilling.net.ua/aerialalerts/") ? http.GET() : -1;
+-    diag.alertCode = code;
+-    if (code == 200) {
+-        // ~4 KB of 26 regions: stream to our region's key instead of keeping the whole body in RAM
+-        WiFiClient &s = http.getStream();
+-        s.setTimeout(TIMEOUT_MS);
+-        std::string key = jsonKey(deviceRegion());
+-        if (s.find(key.c_str())) {
+-            char tail[96];  // {"alertnow":true,"changed":"2026-11-26 13:12:47"}
+-            size_t n = s.readBytes(tail, sizeof tail - 1);
+-            tail[n] = 0;
+-            std::string changed;
+-            int r = parseAlertTail(tail, &changed);
+-            uint32_t since = 0;
+-            struct tm t {};
+-            if (parseStamp(changed, t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec)) {
+-                t.tm_year -= 1900;  // the source's local time (Kyiv) = the clock's time zone in Ukraine
+-                t.tm_mon -= 1;
+-                t.tm_isdst = -1;
+-                time_t e = mktime(&t);
+-                if (e > 1600000000) since = uint32_t(e);
+-            }
+-            if (r >= 0) { info.onAlert(r == 1, now, since); ok = true; }
+-        }
+-    }
+-    http.end();
+-    nextAlert = now + (ok ? ALERT_EVERY : ALERT_RETRY);
+-}
+-
+ extern bool safeBoot;
+ 
+ void fetchTick(uint32_t now) {
+     // safe mode (crash loop): no outside data at all, the parsers are the riskiest code
+     if (safeBoot || WiFi.status() != WL_CONNECTED || netSetupMode() || slideshowActive()) return;  // a slideshow holds 24 KB: no HTTP meanwhile
+-    if (*deviceRegion() && due(now, nextAlert)) { fetchAlert(now); return; }  // one request per loop
+     if (*deviceOwm() && *deviceLoc() && due(now, nextWx)) { fetchWeather(now); return; }
+     if (*deviceOwm() && *deviceLoc() && due(now, nextFc)) { fetchForecast(now); return; }
+     if (daysArmed && *deviceOwm() && *deviceLoc() && due(now, nextDays)) fetchDays(now);
+diff -ruN -x '*.orig' -x .stamp a/src/fetch.h b/src/fetch.h
+--- a/src/fetch.h	2026-12-10 20:53:59.329725372 +0800
++++ b/src/fetch.h	2026-12-10 20:57:54.633673109 +0800
+@@ -1,5 +1,5 @@
+ // The clock fetches its own outside data over plain HTTP (no TLS on the ESP8266), so it works while the Mac sleeps:
+-// weather from OpenWeather every 15 min, the air-raid alert for the chosen region from ubilling every 30 s.
++// weather from OpenWeather every 15 min.
+ #pragma once
+ #include <Arduino.h>
+ #include "info.h"
+@@ -9,5 +9,5 @@
+ void fetchSoon();               // settings changed: fetch again right away
+ 
+ // Last HTTP result of each source (diagnostics in /status): 0 never asked, -1 no connection, else the HTTP status.
+-struct FetchDiag { int wxCode = 0, alertCode = 0, fcCode = 0; };
++struct FetchDiag { int wxCode = 0, fcCode = 0; };
+ const FetchDiag &fetchDiag();
+diff -ruN -x '*.orig' -x .stamp a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp	2026-12-10 20:53:59.405725009 +0800
++++ b/src/main.cpp	2026-12-10 20:57:46.313676433 +0800
+@@ -78,7 +78,6 @@
+     static uint32_t lastDone = 0, lastCommits = 0, lastFlash = 0;
+     static TodaySnap rtc{-2, 0, 0, 0};
+     Info &in = infoState();
+-    in.setRegion(deviceRegion());
+     if (!lt.synced) return;
+     int day = lt.month * 32 + lt.day;
+     in.onBusy(model.busyCount() > 0, now, day);
+@@ -131,7 +130,6 @@
+     uint32_t now = millis();
+     netTick(now);
+     fetchTick(now);
+-    model.setAlert(isAlert(infoState().alert(now)));
+     if (!stableMarked && now > 60000) markStable();
+     time_t epoch;
+     LocalTime lt = localNow(epoch);
+diff -ruN -x '*.orig' -x .stamp a/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp	2026-12-10 20:53:59.417724954 +0800
++++ b/src/screens.cpp	2026-12-10 20:57:46.313676433 +0800
+@@ -114,19 +114,17 @@
+     } else if (v.screen != Screen::Clock) {
+         total = busy = 0;  // limit / offline screens: no session dots
+     }
+-    // after the date: red / amber "!" during an alert, else blue minutes to a meeting starting within 10 min
+-    AlertLevel al = infoState().alert(millis());
+-    uint16_t mark = al == AlertLevel::None ? 0 : al == AlertLevel::Drone ? col::AMBER : al == AlertLevel::Threat ? col::YELLOW
+-                  : al == AlertLevel::Partial ? col::PINK : col::RED;
+-    String markText = "!";
++    // after the date: blue minutes to a meeting starting within 10 min
++    uint16_t mark = 0;
++    String markText;
+     int soon = lt.synced ? infoState().meetingSoonMin(uint32_t(time(nullptr))) : -1;
+     if (!mark && soon >= 0) {
+         mark = col::BLUE;
+         markText = resetShort(long(soon) * 60, false).c_str();
+     }
+-    if (!mark && (safeBoot || infoState().alertsUnknown(millis()))) {  // grey: safe mode, or alerts can't be trusted
++    if (!mark && safeBoot) {  // grey: safe mode
+         mark = col::DIM;
+-        markText = safeBoot ? "safe" : "?";
++        markText = "safe";
+     }
+     if (mark && lt.synced && !dateLeft) left = hhmm(lt) + "  " + dateShort(lt);  // 12 h: no "p" next to a pill (the row is full)
+     String key = left + "|" + busy + "/" + total + "|" + String(rc) + "|" + mark + markText;
+@@ -893,7 +891,7 @@
+     stage.createPalette(PALETTE, 16);
+ }
+ 
+-// Info card under the mascot (clock screen): air-raid alert, holiday caption, weather, today with Claude.
++// Info card under the mascot (clock screen): holiday caption, weather, today with Claude.
+ // 12x10 pixel icons drawn at 2x; letters pick the colour.
+ static const char ICONS[][10][13] PROGMEM = {
+     {},  // None
+@@ -1039,8 +1037,6 @@
+     c.weekClosed = lt.wday == 5;
+     const Info &in = infoState();
+     c.weather = in.weather(now);
+-    c.alert = isAlert(in.alert(now));
+-    c.alertEnded = in.alertEnded(now);
+     uint32_t epoch = lt.synced ? uint32_t(time(nullptr)) : 0;
+     c.meetingSoon = in.meetingSoonMin(epoch) >= 0;
+     c.meetingNow = in.inMeeting(epoch);
+@@ -1212,22 +1208,12 @@
+                 if (midnight) {  // New Year: the year banner takes the card's place
+                     drawInfoCard(InfoIcon::None, "", "", 0, 0, 0);
+                     card.items = 0;
+-                } else if (card.tone == 5) {  // threat (yellow level)
+-                    drawInfoCard(card.icon, card.line1.c_str(), card.line2.c_str(), col::INK, rgb565(0xF0, 0xD8, 0x90),
+-                                 rgb565(0x4A, 0x3A, 0x00));
+-                } else if (card.tone == 6) {  // partial alert
+-                    drawInfoCard(card.icon, card.line1.c_str(), card.line2.c_str(), col::INK, rgb565(0xFF, 0xD0, 0xC0),
+-                                 rgb565(0x5A, 0x14, 0x10));
+                 } else if (card.tone == 4) {  // `claude-clock say`: pinned, green
+                     drawInfoCard(card.icon, card.line1.c_str(), card.line2.c_str(), col::INK, rgb565(0xC0, 0xF0, 0xC8),
+                                  rgb565(0x14, 0x4C, 0x24));
+                 } else if (card.tone == 3) {  // meeting soon / now: pinned, blue
+                     drawInfoCard(card.icon, card.line1.c_str(), card.line2.c_str(), col::INK, rgb565(0xC8, 0xD8, 0xF8),
+                                  rgb565(0x18, 0x34, 0x70));
+-                } else if (card.tone) {  // alert wins over all
+-                    bool drone = card.tone == 1;
+-                    drawInfoCard(card.icon, card.line1.c_str(), card.line2.c_str(), drone ? col::BG : col::INK,
+-                                 drone ? col::BG : rgb565(0xFF, 0xD0, 0xC0), drone ? col::AMBER : col::RED);
+                 } else if (caption) {
+                     drawInfoCard(InfoIcon::Star, caption, date ? date : "", col::AMBER, col::MUTED, col::CARD);
+                     card.items = 0;
+diff -ruN -x '*.orig' -x .stamp a/src/webui.cpp b/src/webui.cpp
+--- a/src/webui.cpp	2026-12-10 20:53:59.417724954 +0800
++++ b/src/webui.cpp	2026-12-10 20:58:06.625640698 +0800
+@@ -1,5 +1,5 @@
+-// Settings page on the clock (http://claude-clock.local/): language, sleep hours, brightness, clock face, weather,
+-// alerts and the idle animation. A browser gets the same token as a computer by typing the code shown on the clock
++// Settings page on the clock (http://claude-clock.local/): language, sleep hours, brightness, clock face, weather
++// and the idle animation. A browser gets the same token as a computer by typing the code shown on the clock
+ // screen (POST /api/pair), keeps it in localStorage and calls the token-protected /api endpoints like claude-clock.
+ #include "webui.h"
+ #include <ArduinoJson.h>
+@@ -64,15 +64,8 @@
+ <h2 data-t="weather"></h2><div class="c"><label data-t="key"></label><input id="owm" maxlength="32" autocomplete="off">
+ <div class="m" id="owmNow"></div><label data-t="city"></label><div class="row"><input id="city" autocomplete="off"><button onclick="geo()" data-t="find"></button></div>
+ <div class="m" id="locNow"></div><button class="go w" onclick="saveWx()" data-t="save"></button></div>
+-<h2 data-t="alerts"></h2><div class="c"><select id="region"></select>
+-<label data-t="atok"></label><input id="atok" maxlength="64" autocomplete="off"><div class="m" id="atokNow"></div>
+-<div class="m" data-t="alertsHint"></div><button class="go w" onclick="saveAl()" data-t="save"></button></div>
+ <p class="m" id="foot"></p></section></main>
+ <script>
+-const R=['м. Київ','Київська область','Вінницька область','Волинська область','Дніпропетровська область','Донецька область','Житомирська область',
+-'Закарпатська область','Запорізька область','Івано-Франківська область','Кіровоградська область','Луганська область','Львівська область',
+-'Миколаївська область','Одеська область','Полтавська область','Рівненська область','Сумська область','Тернопільська область',
+-'Харківська область','Херсонська область','Хмельницька область','Черкаська область','Чернівецька область','Чернігівська область','Севастополь'];
+ const KINDS=[['daily',1],['weekend',2],['rare',4],['holiday',8],['event',16]];
+ const T={en:{pairIntro:'Connect this browser to the clock: press the button, the clock shows a code, type it here.',showCode:'Show code on the clock',
+ code:'Code from the clock screen',connect:'Connect',anim:'Animation',mRandom:'Random',fav:'Favourites only',groups:'Groups in the random pick',
+@@ -81,10 +74,8 @@
+ keepBtn:'Keep playing: ',all:'▶ All in turn',unpin:'Stop keeping',reset:'Reset animation settings',resetDone:'Animation settings are back to default',
+ screen:'Screen',lang:'Language',face:'Clock face',faces:['Classic','Minimal','Pixel','Segment','Flip','Terminal','Binary'],
+ bDay:'Brightness by day',bNight:'Brightness at night',sleep:'Sleep hours (night screen)',never:'Never sleep',save:'Save',weather:'Weather',
+-key:'OpenWeather key (free, openweathermap.org)',city:'City',find:'Find',alerts:'Air-raid alerts (Ukraine)',
+-atok:'alerts.in.ua token: drones / missiles, threat, partial alert',alertsHint:'Get a token at alerts.in.ua/api-request. Levels show while Claude Code runs on a computer; without it the clock shows only whether there is an alert. The data is informational: follow official sources.',
++key:'OpenWeather key (free, openweathermap.org)',city:'City',find:'Find',
+ off:'off',saved:'Saved',err:'Error: ',keySet:'A key is set (hidden). Type a new one to replace it, or "off" to remove.',noKey:'No key: weather is off.',
+-tokSet:'A token is set (hidden). Type a new one to replace it, or "off" to remove.',noTok:'No token.',
+ loc:'Location: ',pinned:'kept: ',until:' until ',codeShown:'The code is on the clock screen.',wrong:'Wrong code',
+ locked:'Too many wrong codes: restart the clock',notFound:'City not found',playing:'▶ '}};
+ const st=(()=>{try{return localStorage}catch(e){const m={};return{getItem:k=>m[k]??null,setItem:(k,v)=>m[k]=v,removeItem:k=>delete m[k]}}})();
+@@ -128,8 +119,7 @@
+ const nn=(S.night||'23-7').split('-');$('never').checked=S.night=='off';$('nf').value=S.night=='off'?23:nn[0];$('nt').value=S.night=='off'?7:nn[1];
+ const b=(S.bright||'80/20').split('/');$('bd').value=b[0];$('bn').value=b[1];bdv.textContent=b[0];bnv.textContent=b[1];
+ (document.querySelector('[name=lang][value='+S.lang+']')||document.querySelector('[name=lang][value=en]')).checked=true;
+-$('owmNow').textContent=S.owm?t('keySet'):t('noKey');$('locNow').textContent=S.loc?t('loc')+S.loc:'';$('atokNow').textContent=S.atok?t('tokSet'):t('noTok');
+-opts($('region'),[['',t('off')]].concat(R.map(r=>[r,r])));$('region').value=S.region||'';
++$('owmNow').textContent=S.owm?t('keySet'):t('noKey');$('locNow').textContent=S.loc?t('loc')+S.loc:'';
+ $('foot').innerHTML='v'+S.fw+' · <a href="/status">status</a>'}
+ async function save(b,ok){try{await api('/api/settings',b);msg(ok||t('saved'),1);await load()}catch(e){if(e.message!='token')msg(t('err')+e.message)}}
+ function saveAnim(){A.fav=+document.querySelector('[name=mode]:checked').value;A.freq=+document.querySelector('[name=freq]:checked').value;save({anim:encAnim(A)})}
+@@ -143,7 +133,6 @@
+ async function geo(){try{const r=await api('/api/geocode?q='+encodeURIComponent($('city').value),{});$('city').value=r.name;$('city').dataset.loc=r.loc;
+ $('locNow').textContent=t('loc')+r.name+' ('+r.loc+')'}catch(e){msg(e.message=='404'||e.message=='city'?t('notFound'):t('err')+e.message)}}
+ function saveWx(){const b={},k=$('owm').value.trim();if(k)b.owm=k=='off'?'':k;if($('city').dataset.loc)b.loc=$('city').dataset.loc;save(b).then(()=>{$('owm').value=''})}
+-function saveAl(){const b={region:$('region').value},k=$('atok').value.trim();if(k)b.atok=k=='off'?'':k;save(b).then(()=>{$('atok').value=''})}
+ ui(L);show();
+ </script></body></html>)HTML";
+ 
+@@ -166,7 +155,6 @@
+     doc["lang"] = deviceLang();
+     doc["owm"] = *deviceOwm() != 0;
+     doc["loc"] = deviceLoc();
+-    doc["region"] = deviceRegion();
+     int a, b;
+     deviceNight(a, b);
+     char nb[8];
+@@ -178,9 +166,6 @@
+     doc["face"] = deviceFace();
+     doc["pin"] = devicePin();
+     doc["anim"] = deviceAnim();
+-    // the alerts.in.ua token: only "set or not" for the page; the computer that polls the service asks ?secret=1
+-    if (srv->hasArg("secret")) doc["atok"] = deviceAlertsToken();
+-    else doc["atok"] = *deviceAlertsToken() != 0;
+     String out;
+     serializeJson(doc, out);
+     srv->send(200, "application/json", out);
+diff -ruN -x '*.orig' -x .stamp a/test/test_info/test_main.cpp b/test/test_info/test_main.cpp
+--- a/test/test_info/test_main.cpp	2026-12-10 20:53:59.425724916 +0800
++++ b/test/test_info/test_main.cpp	2026-12-10 20:58:32.973705464 +0800
+@@ -1,4 +1,4 @@
+-// Stage 2 info: weather (OpenWeather), air-raid alert (ubilling / alerts.in.ua), tokens today, the info card.
++// Stage 2 info: weather (OpenWeather), tokens today, the info card.
+ #include <unity.h>
+ #include "info.h"
+ #include "settings.h"
+@@ -48,28 +48,6 @@
+     TEST_ASSERT_EQUAL_STRING("+12° storm", weatherText(WeatherNow{202, 12, 5, 0, false}).c_str());
+ }
+ 
+-static const char *ALERTS =
+-    "{\"source\":\"x\",\"cachedat\":\"2026-11-26 13:12:47\",\"states\":{"
+-    "\"\\u0421\\u0435\\u0432\\u0430\\u0441\\u0442\\u043e\\u043f\\u043e\\u043b\\u044c\":{\"alertnow\":true,\"changed\":\"2022\"},"
+-    "\"\\u041a\\u0438\\u0457\\u0432\\u0441\\u044c\\u043a\\u0430 \\u043e\\u0431\\u043b\\u0430\\u0441\\u0442\\u044c\":{\"alertnow\":true,\"changed\":\"x\"},"
+-    "\"\\u043c. \\u041a\\u0438\\u0457\\u0432\":{\"alertnow\":false,\"changed\":\"2026\"}}}";
+-
+-void test_json_key_escapes_like_the_api() {
+-    TEST_ASSERT_EQUAL_STRING("\"\\u043c. \\u041a\\u0438\\u0457\\u0432\":", jsonKey("м. Київ").c_str());
+-}
+-
+-void test_alerts_by_region() {
+-    bool a = true;
+-    TEST_ASSERT_TRUE(parseAlerts(ALERTS, "м. Київ", a));
+-    TEST_ASSERT_FALSE(a);
+-    TEST_ASSERT_TRUE(parseAlerts(ALERTS, "Київська область", a));
+-    TEST_ASSERT_TRUE(a);
+-    TEST_ASSERT_FALSE(parseAlerts(ALERTS, "Атлантида", a));  // unknown region: no answer
+-    TEST_ASSERT_EQUAL(1, parseAlertTail("{\"alertnow\":true,\"changed\":\"x\"}"));
+-    TEST_ASSERT_EQUAL(0, parseAlertTail("{\"alertnow\":false}"));
+-    TEST_ASSERT_EQUAL(-1, parseAlertTail("{\"oops\":1}"));
+-}
+-
+ static const uint32_t MIN = 60000;
+ static const int DAY = 11 * 32 + 26;
+ 
+@@ -218,94 +196,6 @@
+     in.onMessage("Again", "", 70000, 60000);
+     in.onMessage("", "", 71000, 0);            // cleared
+     TEST_ASSERT_EQUAL_STRING("+3° cloudy", in.card(72000, DAY).line1.c_str());
+-    in.setRegion("x");
+-    in.onMessage("Hi", "", 80000, 60000);
+-    in.onAlert(true, 80000);
+-    TEST_ASSERT_EQUAL(2, in.card(81000, DAY).tone);  // an alert wins over a message
+-}
+-
+-void test_alert_takes_the_card_and_counts_minutes() {
+-    Info in;
+-    in.setRegion("м. Київ");
+-    in.onWeather(WeatherNow{803, 3, 5, 1, false}, 0);
+-    in.onAlert(true, 10 * MIN);
+-    TEST_ASSERT_EQUAL(int(AlertLevel::Alert), int(in.alert(10 * MIN)));
+-    in.onAlert(true, 20 * MIN);  // polled every 30 s: still on, since stays
+-    Info::Card c = in.card(22 * MIN + 5000, DAY);
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 12m", c.line1.c_str());
+-    TEST_ASSERT_EQUAL_STRING("м. Київ", c.line2.c_str());
+-    TEST_ASSERT_EQUAL(int(InfoIcon::Siren), int(c.icon));
+-    TEST_ASSERT_EQUAL(2, c.tone);
+-    TEST_ASSERT_EQUAL(0, c.items);  // no dots while the alert holds the card
+-    in.onAlert(true, 30 * MIN);
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 20m", in.card(30 * MIN, DAY).line1.c_str());
+-    in.onAlert(true, 74 * MIN);
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 1:05", in.card(75 * MIN, DAY).line1.c_str());
+-}
+-
+-void test_alert_end_feeds_the_all_clear_scene_for_10_min() {
+-    Info in;
+-    in.onAlert(true, 0);
+-    TEST_ASSERT_FALSE(in.alertEnded(MIN));
+-    in.onAlert(false, 20 * MIN);
+-    TEST_ASSERT_EQUAL(int(AlertLevel::None), int(in.alert(20 * MIN)));
+-    TEST_ASSERT_TRUE(in.alertEnded(25 * MIN));
+-    TEST_ASSERT_FALSE(in.alertEnded(31 * MIN));
+-    Info quiet;
+-    quiet.onAlert(false, 0);
+-    TEST_ASSERT_FALSE(quiet.alertEnded(MIN));  // never was on
+-}
+-
+-void test_alert_level_from_the_mac_overrides_for_3_min() {
+-    Info in;
+-    in.onAlert(true, 0);
+-    in.onAlertLevel(AlertLevel::Drone, MIN);
+-    Info::Card c = in.card(2 * MIN, DAY);
+-    TEST_ASSERT_EQUAL(int(AlertLevel::Drone), int(in.alert(2 * MIN)));
+-    TEST_ASSERT_EQUAL_STRING("Drones 2m", c.line1.c_str());
+-    TEST_ASSERT_EQUAL(1, c.tone);
+-    in.onAlertLevel(AlertLevel::Missile, 2 * MIN);
+-    TEST_ASSERT_EQUAL(2, in.card(3 * MIN, DAY).tone);
+-    in.onAlert(true, 5 * MIN);
+-    TEST_ASSERT_EQUAL(int(AlertLevel::Alert), int(in.alert(6 * MIN)));  // Mac gone: back to ubilling
+-    in.onAlertLevel(AlertLevel::None, 7 * MIN);                          // the Mac says all clear: wins
+-    TEST_ASSERT_EQUAL(int(AlertLevel::None), int(in.alert(8 * MIN)));
+-}
+-
+-void test_threat_and_partial_levels() {
+-    Info in;
+-    in.setRegion("м. Київ");
+-    in.onAlertLevel(AlertLevel::Threat, 0);  // yellow: a possible alert, not an alert
+-    TEST_ASSERT_FALSE(isAlert(in.alert(MIN)));
+-    Info::Card c = in.card(MIN, DAY);
+-    TEST_ASSERT_EQUAL_STRING("Threat", c.line1.c_str());
+-    TEST_ASSERT_EQUAL(5, c.tone);
+-    TEST_ASSERT_FALSE(in.alertEnded(MIN));
+-    in.onAlertLevel(AlertLevel::Partial, 2 * MIN);  // some hromadas of the oblast
+-    TEST_ASSERT_TRUE(isAlert(in.alert(2 * MIN)));
+-    c = in.card(4 * MIN, DAY);
+-    TEST_ASSERT_EQUAL_STRING("Partial 2m", c.line1.c_str());
+-    TEST_ASSERT_EQUAL(6, c.tone);
+-    setLang(Lang::En);
+-}
+-
+-void test_stale_alert_source_is_not_an_alert() {
+-    Info in;
+-    in.onAlert(true, 0);
+-    TEST_ASSERT_EQUAL(int(AlertLevel::None), int(in.alert(6 * MIN)));  // no fresh answer for 5 min
+-}
+-
+-void test_alerts_unknown_when_the_source_is_silent() {
+-    Info in;
+-    TEST_ASSERT_FALSE(in.alertsUnknown(10 * MIN));  // no region: alerts are off, nothing to warn about
+-    in.setRegion("x");
+-    TEST_ASSERT_FALSE(in.alertsUnknown(2 * MIN));   // just booted: give the first fetches time
+-    TEST_ASSERT_TRUE(in.alertsUnknown(6 * MIN));    // 5 min after boot still no answer
+-    in.onAlert(false, 6 * MIN);
+-    TEST_ASSERT_FALSE(in.alertsUnknown(7 * MIN));
+-    TEST_ASSERT_TRUE(in.alertsUnknown(12 * MIN));   // answers stopped for over 5 min
+-    in.onAlertLevel(AlertLevel::None, 12 * MIN);    // the Mac's source still answers
+-    TEST_ASSERT_FALSE(in.alertsUnknown(13 * MIN));
+ }
+ 
+ void test_today_survives_a_restart_through_a_snapshot() {
+@@ -364,45 +254,22 @@
+     TEST_ASSERT_FALSE(in.inMeeting(0));  // time not known yet
+ }
+ 
+-void test_alert_wins_over_a_meeting() {
++void test_meeting_off_when_the_calendar_is_switched_off() {
+     Info in;
+     Meeting m{E0, E0 + 3600, "Sync", "10:00"};
+     in.onMeetings(&m, 1);
+-    in.onAlert(true, 0);
+-    TEST_ASSERT_EQUAL(2, in.card(1000, DAY, E0 + 60).tone);
++    TEST_ASSERT_EQUAL(3, in.card(1000, DAY, E0 + 60).tone);  // during the meeting: pinned blue
++    TEST_ASSERT_TRUE(in.inMeeting(E0 + 60));
+     in.onMeetings(nullptr, 0);  // calendar switched off
+     TEST_ASSERT_FALSE(in.inMeeting(E0 + 60));
+ }
+ 
+-void test_alert_duration_from_the_source_survives_a_restart() {
+-    std::string changed;
+-    TEST_ASSERT_EQUAL(1, parseAlertTail("{\"alertnow\":true,\"changed\":\"2026-11-26 13:12:47\"}", &changed));
+-    TEST_ASSERT_EQUAL_STRING("2026-11-26 13:12:47", changed.c_str());
+-    int y, mo, d, h, mi, se;
+-    TEST_ASSERT_TRUE(parseStamp(changed, y, mo, d, h, mi, se));
+-    TEST_ASSERT_EQUAL(2026, y);
+-    TEST_ASSERT_EQUAL(13, h);
+-    TEST_ASSERT_EQUAL(47, se);
+-    TEST_ASSERT_FALSE(parseStamp("2022", y, mo, d, h, mi, se));
+-    Info in;  // just restarted: millis() is small, the alert began 95 min ago by the source
+-    in.onAlert(true, 1000, E0 - 95 * 60);
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 1:35", in.card(2000, DAY, E0).line1.c_str());
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 0m", in.card(2000, DAY, 0).line1.c_str());  // no clock yet: own count
+-    Info old;  // an alert that has been on for years (occupied regions): shown in days
+-    old.onAlert(true, 1000, E0 - 3 * 86400 - 3600);
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 3d", old.card(2000, DAY, E0).line1.c_str());
+-    in.onAlert(true, 2000, E0 + 600);  // a start time in the future (clock skew): ignored
+-    TEST_ASSERT_EQUAL_STRING("Air raid alert 1:35", in.card(2000, DAY, E0).line1.c_str());
+-}
+-
+ int main() {
+     UNITY_BEGIN();
+     RUN_TEST(test_owm_parses_id_temp_wind);
+     RUN_TEST(test_owm_errors_are_rejected);
+     RUN_TEST(test_weather_kind_for_scenes);
+     RUN_TEST(test_weather_text_both_languages);
+-    RUN_TEST(test_json_key_escapes_like_the_api);
+-    RUN_TEST(test_alerts_by_region);
+     RUN_TEST(test_weather_details_icon_and_night);
+     RUN_TEST(test_rain_forecast_replaces_the_detail_line);
+     RUN_TEST(test_today_counts_busy_time_answers_and_commits);
+@@ -413,13 +280,6 @@
+     RUN_TEST(test_monday_card_shows_last_week);
+     RUN_TEST(test_today_survives_a_restart_through_a_snapshot);
+     RUN_TEST(test_meeting_in_rotation_then_pinned_blue_then_now);
+-    RUN_TEST(test_alert_wins_over_a_meeting);
+-    RUN_TEST(test_alert_duration_from_the_source_survives_a_restart);
+-    RUN_TEST(test_alert_takes_the_card_and_counts_minutes);
+-    RUN_TEST(test_alert_end_feeds_the_all_clear_scene_for_10_min);
+-    RUN_TEST(test_alert_level_from_the_mac_overrides_for_3_min);
+-    RUN_TEST(test_threat_and_partial_levels);
+-    RUN_TEST(test_stale_alert_source_is_not_an_alert);
+-    RUN_TEST(test_alerts_unknown_when_the_source_is_silent);
++    RUN_TEST(test_meeting_off_when_the_calendar_is_switched_off);
+     return UNITY_END();
+ }

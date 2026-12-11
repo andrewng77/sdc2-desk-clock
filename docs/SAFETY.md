@@ -16,7 +16,7 @@ clock), and restart. The other slot is stock. Nothing is erased.
 | 2 | Trial / kept | A new image has 10 minutes to prove itself | `safety_core.c:56-64, 98-112`, `main.c:439-454` | yes | 2026-12-04 22:28 (timer), 2026-12-05 (kept) |
 | 3 | `POST /safety/revert` | Request with the device token | `main.c:241-252`, `safety_core.c:114-118` | yes | 2026-12-04 (7 s round trip), 2026-12-05 |
 | 4 | Unplug hatch | 3 power-ups, each cut within 10 s | `safety_core.c:35-54`, `main.c:421-437` | yes | 2026-12-05 13:57 |
-| + | Rescue AP | No Wi-Fi for 60 s | `safety_core.c:78-93`, `main.c:362-378` | yes | **not recorded as exercised on hardware** |
+| + | Rescue AP | No Wi-Fi for 60 s | `safety_core.c:78-93`, `main.c:362-378` | yes | **2026-12-10** (v0.7, supervised): AP appeared, the screen named it, `/safety/status` answered, `/status` was refused, `kept` true |
 
 ### 1.1 Crash counter
 
@@ -48,7 +48,11 @@ clock), and restart. The other slot is stock. Nothing is erased.
 ### 1.3 `POST /safety/revert`
 
 - **Rule.** `X-Clock-Token` is **always** required. The token is created by the firmware on first boot (`deviceBegin()`) and given to a
-  computer that types the 6-character code shown on the screen (`/api/pair`). Until the firmware has loaded the token the answer is 503;
+  computer that types the 6-character code shown on the screen (`/api/pair`). The token is kept twice: in the settings record and as NVS blob `token` in our own namespace (patch `0022`,
+  `dc_token_save` / `dc_token_load`). If the record is lost or unreadable, `deviceBegin()` restores the token from the NVS copy instead of
+  making a new one, so a paired computer and `/safety/revert` keep working; only a clock with neither makes a new token (then both copies are
+  written). With NVS unavailable the clock behaves as before. `deviceBegin()` still finishes before the server sets `tokenReady`, and
+  `/safety/*` waits on nothing new. Until the firmware has loaded the token the answer is 503;
   a wrong or missing token is 401. While the rescue AP is up it is reachable through the AP (that is the point), still with the token. It also
   passes the Host/Origin guard (`ARCHITECTURE.md` section 3).
 - The reply is sent first, then a task waits 500 ms and reverts. If that task cannot be created (low heap), the revert happens synchronously
@@ -73,12 +77,32 @@ clock), and restart. The other slot is stock. Nothing is erased.
 ### 1.5 Rescue AP `DeskClock-Rescue`
 
 - **Rule.** If the station has had no IP for exactly `SC_AP_AFTER_S` (60) ticks in a row, start an **open** AP (channel 1, 4 clients), for
-  trial and kept builds alike. When the station has held an IP for 60 ticks while the AP is up, stop it. It can start again after a later
+  trial and kept builds alike. "No IP" is `s_got_ip`, which is cleared by `WIFI_EVENT_STA_DISCONNECTED` **and**, since Dec 2026, by
+  `IP_EVENT_STA_LOST_IP`: before that handler existed a station that kept its association but lost its lease latched the flag true, so the
+  AP could never come up and the unplug hatch was the only way back. IDF posts that event after
+  `CONFIG_ESP_NETIF_IP_LOST_TIMER_INTERVAL` (120 s), so recovery from a lost lease takes about three minutes. When the station has held an IP for 60 ticks while the AP is up, stop it. It can start again after a later
   outage. `ap_started` is never cleared (`/safety/flash` of developer builds uses it).
-- **What an AP client can do:** `GET /safety/status` (reduced fields: no network, project or heap data) and `POST /safety/revert` with the
-  token. Everything else: 403 (`sc_ap_allows`, `web_idf.cpp:67`). A client is recognised by its peer address in 192.168.4.0/24; an
+- **What an AP client can do:** `GET /safety/status` (reduced fields: no network, project or heap data), `POST /safety/revert` with the
+  token, and `/setup` and `/setup/...` (the Wi-Fi setup page, below). Everything else: 403 (`sc_ap_allows`, `web_idf.cpp:68`; the
+  `SC_ROUTE_SETUP` term is `safety_core.c:130`, the path match `dc_route`, `dc_pure.cpp:118`). A client is recognised by its peer address in 192.168.4.0/24; an
   unknown peer counts as an AP client (fail closed). lwIP accepts any interface address on any interface, so the arrival side is not trusted.
-- It exists for "I changed my router". It cannot pair, so it only helps someone who already holds the token.
+- **The setup route carries its own authorisation.** The AP is open, so arriving through it proves nothing, and `sc_ap_allows` only ever
+  *restricts* AP clients: it can say "not from the AP", never "this one is allowed". Admitting `/setup` there (`SC_ROUTE_SETUP`) means only
+  that the AP rule does not block it. What protects `POST /setup/save` is a 6-character code, checked **in the handler** (`dc_setup_save`,
+  `web_idf.cpp:369`, constant-time `dc_setup_code_ok`), not in `sc_ap_allows`. Treating the AP rule as the protection would leave the route
+  open to anyone in radio range, and to the LAN, where that rule does not apply at all.
+- **The code:** made from `esp_random()` each time the AP comes up (`start_ap`, `main.c:374`), shown on the clock's screen, cleared when the AP
+  goes down (`stop_ap`, `main.c:427`). `dc_setup_code()` is `s_sc.ap_up ? code : ""` (`main.c:370`) and a submission must be exactly six
+  characters, so with the AP down nothing can match: the save route is dead whenever the AP is not up. A wrong code is 403. (The AP lingers
+  60 s after an IP returns, and the code is live for that time.)
+- **Served from httpd's own task**, beside `/safety/*` (`web_idf.cpp:387-392`, ahead of the firmware-attached check), not through the request
+  slot. It is for a clock in a bad state, so it must survive an unhealthy firmware task and not inherit that task's 5 s timeout or 503 "busy".
+- **Storage:** only our own NVS namespace `deskclock` (keys `wifi_ssid`, `wifi_pass`, `main.c:398-399`); stock's namespaces are untouched (hard
+  rule 4). httpd's task only stores; the firmware task applies it a turn later (`dc_wifi_apply_tick`, `main.c:411`, called from
+  `port_main.cpp:23`), never from `tick_cb`, the safety net's heartbeat. A network saved here is read at boot in preference to stock's
+  (`main.c:474-481`). A wrong password is not a trap: no IP for 60 s brings the AP back.
+- **Not yet proven on a device** (`TESTING.md` steps 16-19). The logic is host-tested; the httpd glue is not simulated.
+- The rescue AP is for "I changed my router" or "I was given a clock". It cannot pair: `/api/pair` is still blocked on it.
 - If Wi-Fi is the problem and the image is kept, there is no automatic revert (`ROADMAP.md`). The unplug hatch is the way out.
 
 ## 2. How the nets are tested
@@ -158,7 +182,7 @@ never opened, and which pads are exposed is unknown (ASSUMED). Consult Espressif
   builds. The release build refuses to configure if `main/secrets.h` exists or `DC_DEV_BUILD` is on (`port/main/CMakeLists.txt`, `#error` in
   `main.c:32`).
 - Token compare is constant time (`dc_ct_equal`, `dc_pure.cpp:85`).
-- Host/Origin guard on every method; AP clients are limited as in 1.5.
+- Host/Origin guard on every method (it covers `/setup` too); AP clients are limited as in 1.5.
 - The slot hand-over can no longer release a newer request (`ARCHITECTURE.md` section 5).
 - Wi-Fi bring-up errors are checked and shown as `wifi_err` in `/safety/status`.
 - Plain HTTP only. Anyone on your LAN can see traffic; the token protects changes, not confidentiality.

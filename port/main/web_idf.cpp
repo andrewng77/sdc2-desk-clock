@@ -302,9 +302,119 @@ int ESP8266WebServer::onHttpd(void *vr) {
     return ESP_OK;
 }
 
+// ---- the Wi-Fi setup page (SC_ROUTE_SETUP) --------------------------------------------------------------------------
+// Served by httpd's OWN task, beside /safety/*, and deliberately not handed to the firmware task through onHttpd(): this
+// page exists for a clock that has no network, which is exactly the state in which the firmware task may be unhealthy, and
+// routing it through the request slot would make it share the firmware's 5 s timeout and its 503 "busy" behaviour.
+// Our own page, not upstream's src/portal.cpp: that one is not built here, and its save path waits on a WiFi.begin() that
+// is a no-op in this port. One file, no sub-resources: a phone on a captive network fetches those unreliably, and httpd
+// serialises requests with only 4 sockets.
+static const char SETUP_PAGE[] = R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Clock Wi-Fi</title>
+<style>body{margin:0;background:#141210;color:#FFE8B0;font:16px -apple-system,system-ui,sans-serif}
+main{max-width:420px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 4px}
+p{color:#A8987C;margin:0 0 20px}label{display:block;margin:16px 0 6px;color:#A8987C}
+input{box-sizing:border-box;width:100%;padding:12px;border-radius:10px;border:1px solid #3A322A;
+background:#1E1A16;color:#FFE8B0;font:inherit}
+button{width:100%;margin-top:20px;padding:14px;border:0;border-radius:10px;background:#D84000;color:#fff;font:600 17px inherit}
+.m{margin-top:18px;color:#A8987C;font-size:14px}
+select{box-sizing:border-box;width:100%;padding:12px;border-radius:10px;border:1px solid #3A322A;
+background:#1E1A16;color:#FFE8B0;font:inherit}</style></head>
+<body><main><h1>Clock Wi-Fi</h1>
+<p>Choose the network for this clock, then type the code shown on the clock's screen.</p>
+<form method="POST" action="/setup/save">
+<label for="n">Nearby networks</label><select id="n"><option value="">Searching...</option></select>
+<label for="s">Network name</label><input id="s" name="ssid" maxlength="32" required autocomplete="off"
+autocapitalize="none" autocorrect="off" spellcheck="false">
+<label for="p">Password</label><input id="p" name="pass" type="password" maxlength="63" autocomplete="off">
+<label for="c">Code on the clock</label><input id="c" name="code" maxlength="6" required autocomplete="off">
+<button>Connect</button></form>
+<div class="m">2.4 GHz networks only. Leave the password empty for an open network.</div>
+<script>function fill(a){n.innerHTML='';var o=document.createElement('option');o.value='';
+o.textContent=a.length?'Choose a network':'None found - type the name below';n.appendChild(o);
+a.forEach(function(x){var e=document.createElement('option');e.value=x.s;
+e.textContent=x.s+(x.e?'  (locked)':'')+'  '+(x.r>-60?'****':x.r>-70?'***':x.r>-80?'**':'*');n.appendChild(e)})}
+function scan(t){fetch('/setup/scan').then(function(r){return r.json()}).then(function(a){fill(a);
+if(!a.length&&t<4)setTimeout(function(){scan(t+1)},1500)}).catch(function(){if(t<4)setTimeout(function(){scan(t+1)},2000);else fill([])})}
+n.onchange=function(){if(n.value){s.value=n.value;p.focus()}};scan(0);</script>
+</main></body></html>)HTML";
+
+static esp_err_t dc_setup_page(httpd_req_t *r) {
+    reply(r, 200, "text/html; charset=utf-8", SETUP_PAGE, HTTPD_RESP_USE_STRLEN, "Cache-Control: no-store\r\n");
+    return ESP_OK;
+}
+
+// A small "saved" page. The clock drops this association within a second or two of applying, so the phone usually loses the
+// network while reading it: it says what will happen rather than promising a result it cannot deliver.
+static const char SETUP_SAVED[] = R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Saved</title>
+<style>body{margin:0;background:#141210;color:#FFE8B0;font:16px -apple-system,system-ui,sans-serif}
+main{max-width:420px;margin:0 auto;padding:24px 16px}h1{font-size:22px;margin:0 0 12px}p{color:#A8987C}</style></head>
+<body><main><h1>Saved</h1><p>The clock is joining your network now. This setup network will disappear.</p>
+<p>If the clock still shows the setup screen after a minute, join it again and check the password.</p></main></body></html>)HTML";
+
+// POST /setup/save: ssid, pass, code. The AP is open, so arriving through it proves nothing -- the code shown on the clock's
+// screen is the authorisation, and it is checked here, not in sc_ap_allows (which only ever restricts AP clients and so
+// cannot protect anything). Runs in httpd's task; it only STORES, and the firmware task applies it a moment later, because
+// reconfiguring the radio here would block the web server and the reply would be lost when the AP follows the station to
+// another channel.
+static esp_err_t dc_setup_save(httpd_req_t *r) {
+    char body[512];
+    int len = r->content_len;
+    if (len <= 0 || len >= (int)sizeof body) { reply(r, 400, "text/plain", "bad body", HTTPD_RESP_USE_STRLEN, ""); return ESP_OK; }
+    int got = 0;
+    while (got < len) {   // httpd_req_recv returns short reads
+        int n = httpd_req_recv(r, body + got, len - got);
+        if (n <= 0) { reply(r, 400, "text/plain", "short body", HTTPD_RESP_USE_STRLEN, ""); return ESP_OK; }
+        got += n;
+    }
+    body[len] = 0;
+
+    char code[16] = {0}, ssid[33] = {0}, pass[64] = {0};
+    bool haveCode = dc_form_field(body, "code", code, sizeof code);
+    bool haveSsid = dc_form_field(body, "ssid", ssid, sizeof ssid);
+    bool havePass = dc_form_field(body, "pass", pass, sizeof pass);   // legitimately empty for an open network
+    memset(body, 0, sizeof body);                                     // the password was in here
+
+    esp_err_t rc = ESP_OK;
+    if (!haveCode || !dc_setup_code_ok(dc_setup_code(), code)) {
+        dc_setup_code_bad();   // re-rolls the code after a few, so it cannot be ground down while the AP is up
+        reply(r, 403, "text/plain", "wrong code", HTTPD_RESP_USE_STRLEN, "");
+    } else if (!haveSsid || !ssid[0] || !havePass) {
+        // haveSsid/havePass are false when a value did not fit: never store half a password
+        reply(r, 400, "text/plain", "bad network or password", HTTPD_RESP_USE_STRLEN, "");
+    } else if (!dc_wifi_save(ssid, pass)) {
+        reply(r, 500, "text/plain", "could not store", HTTPD_RESP_USE_STRLEN, "");
+    } else {
+        reply(r, 200, "text/html; charset=utf-8", SETUP_SAVED, HTTPD_RESP_USE_STRLEN, "");
+    }
+    // Note: these are plain memsets and the compiler is free to drop them as dead stores, and does. They are kept as
+    // intent, not as a guarantee; the release image has no memory reader and dc_wifi_pass holds the same secret anyway.
+    memset(pass, 0, sizeof pass);
+    memset(ssid, 0, sizeof ssid);
+    return rc;
+}
+
+// GET /setup/scan: JSON list of nearby networks, built by main.c (it owns the radio; esp_wifi.h also cannot be included here,
+// its enums clash with the shim's). Blocking but bounded: see dc_wifi_scan_json in main.c.
+static esp_err_t dc_setup_scan(httpd_req_t *r) {
+    reply(r, 200, "application/json", dc_wifi_scan_json(), HTTPD_RESP_USE_STRLEN, "Cache-Control: no-store\r\n");
+    return ESP_OK;
+}
+
 static bool started;
 static esp_err_t wild(httpd_req_t *r) {
     if (!guard(r)) return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "forbidden");
+    // The setup page answers from httpd's task whether or not the firmware is up: a clock that needs a network given to it
+    // is often a clock whose firmware task is not healthy.
+    if (dc_route(r->uri) == SC_ROUTE_SETUP) {
+        if (r->method == IDF_HTTP_GET) return strcmp(r->uri, "/setup/scan") ? dc_setup_page(r) : dc_setup_scan(r);
+        if (r->method == IDF_HTTP_POST) return dc_setup_save(r);
+        // sc_ap_allows admits this route for EVERY method, so anything else must stop here: letting PUT/DELETE fall
+        // through would hand an unauthenticated AP peer the firmware task's request slot, which was a 403 before.
+        reply(r, 405, "text/plain", "method", HTTPD_RESP_USE_STRLEN, "");
+        return ESP_OK;
+    }
     if (!the) {   // firmware not attached yet: only /safety/*
         if (!strncmp(r->uri, "/safety/", 8)) return dc_safety(r);
         reply(r, 503, "text/plain", "starting", HTTPD_RESP_USE_STRLEN, "");

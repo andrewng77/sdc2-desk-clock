@@ -71,4 +71,11 @@ class ESP8266WiFiClass {
     uint8_t softAPgetStationNum() { return 0; }
 };
 extern ESP8266WiFiClass WiFi;
+// backend, like status(): our rescue AP is up AND the station has no IP, i.e. the clock needs a network given to it.
+// Implemented per target (platform_idf.cpp on the device, WebServer.cpp in the sim, where SIM_SETUP_AP=1 says so).
+bool dcSetupApUp();
+// The 6-character code shown on screen while the setup AP is up; "" when there is none. Same per-target split.
+const char *dcSetupCode();
+// why the last join failed: 0 none, 1 not found, 2 needs WPA3, 3 password, 4 other. Same per-target split.
+int dcJoinFail();
 void configTime(const char *tz, const char *server1, const char *server2 = nullptr);  // backend; the PC clock is already right

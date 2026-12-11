@@ -1,0 +1,94 @@
+Index stability: removing 14 scene rows (0018) shifts later scene indices, which would move starred favourites. The owner confirmed (2026-12-10) that none of his four clocks has
+any favourite scenes (the anim setting is empty everywhere), so no placeholder rows were needed. Re-check before shipping to a clock that does have favourites.
+
+Tests amended to match patch 0018 (no Ukrainian holiday scenes). Same mechanism as 0015: apply.sh copies upstream/firmware/test into the patched tree,
+so this patch is the reviewable amendment and upstream/ stays untouched. No test is deleted; each now checks the same behaviour on a surviving scene.
+  test_scenes  test_holidays_only_on_their_day: independence/easter/vyshyvanka/programmers/kyiv/clock-birthday become sg-national (9 Aug, fixed, computed every year),
+               mothers (second Sunday of May: replaces the floating-date easter/kyiv checks, in 2026 and 2027), sg-vesak (31 May 2026, from the generated table),
+               pi (14 Mar, 2024 + 2026, replaces programmers' leap/non-leap pair) and halloween (31 Oct: true on the day, false the day after, true next year;
+               replaces clock-birthday's year checks). Unsynced clock: no holidays, asserted on sg-national.
+  test_idle    the holiday-day tests use sg-national on Sunday 2026-08-09 (non-holiday control: Friday 2026-08-07); the alert still wins on that day
+diff -ruN a/test/test_idle/test_main.cpp b/test/test_idle/test_main.cpp
+--- a/test/test_idle/test_main.cpp
++++ b/test/test_idle/test_main.cpp
+@@ -363,7 +363,7 @@
+     a.groups = AnimPrefs::G_DAILY;  // no weekend, rare, holiday, event scenes
+     d.setPrefs(a);
+     SceneCtx c;
+-    c.synced = true; c.year = 2026; c.month = 8; c.day = 24; c.wday = 1; c.hour = 15;  // Independence Day
++    c.synced = true; c.year = 2026; c.month = 8; c.day = 9; c.wday = 0; c.hour = 15;  // National Day
+     c.weather = Weather::Rain;
+     d.setContext(c);
+     for (auto &p : plays(d, 0, 60000))
+@@ -422,11 +422,11 @@
+     for (int holiday = 0; holiday < 2; holiday++) {
+         IdleDirector d(23);
+         SceneCtx c;
+-        c.synced = true; c.year = 2026; c.month = 8; c.day = holiday ? 24 : 23; c.wday = holiday ? 1 : 0; c.hour = 15;
++        c.synced = true; c.year = 2026; c.month = 8; c.day = holiday ? 9 : 7; c.wday = holiday ? 0 : 5; c.hour = 15;
+         d.setContext(c);
+         auto v = plays(d, 0, 100000);
+         int flag = 0;
+-        for (auto &p : v) flag += p.key == sceneIdx("independence");
++        for (auto &p : v) flag += p.key == sceneIdx("sg-national");
+         if (holiday) TEST_ASSERT_EQUAL_MESSAGE(int(v.size()), flag, "only the holiday scene all day");
+         else TEST_ASSERT_EQUAL(0, flag);
+     }
+@@ -435,12 +435,12 @@
+ void test_holiday_hour_mark_plays_the_holiday_scene_and_alert_still_wins() {
+     IdleDirector d(29);
+     SceneCtx c;
+-    c.synced = true; c.year = 2026; c.month = 8; c.day = 24; c.wday = 1; c.hour = 15;
++    c.synced = true; c.year = 2026; c.month = 8; c.day = 9; c.wday = 0; c.hour = 15;
+     d.setContext(c);
+     d.pose(0, 59, false);
+     d.pose(1, 0, false);  // :00 on a holiday: no party, the holiday scene instead
+     TEST_ASSERT_EQUAL(int(IdleAct::Scene), int(d.act()));
+-    TEST_ASSERT_EQUAL(sceneIdx("independence"), d.sceneIndex());
++    TEST_ASSERT_EQUAL(sceneIdx("sg-national"), d.sceneIndex());
+     IdleDirector e(29);
+     c.alert = true;
+     e.setContext(c);
+diff -ruN a/test/test_scenes/test_main.cpp b/test/test_scenes/test_main.cpp
+--- a/test/test_scenes/test_main.cpp
++++ b/test/test_scenes/test_main.cpp
+@@ -75,25 +75,25 @@
+ }
+ 
+ void test_holidays_only_on_their_day() {
+-    TEST_ASSERT_TRUE(byName("independence")->when(day(2026, 8, 24, 1)));
+-    TEST_ASSERT_FALSE(byName("independence")->when(day(2026, 8, 25, 2)));
+-    TEST_ASSERT_TRUE(byName("easter")->when(day(2026, 4, 12, 0)));
+-    TEST_ASSERT_FALSE(byName("easter")->when(day(2026, 4, 19, 0)));
+-    TEST_ASSERT_TRUE(byName("vyshyvanka")->when(day(2026, 5, 21, 4)));
+-    TEST_ASSERT_TRUE(byName("programmers")->when(day(2026, 9, 13, 0)));
+-    TEST_ASSERT_TRUE(byName("programmers")->when(day(2024, 9, 12, 4)));
++    TEST_ASSERT_TRUE(byName("sg-national")->when(day(2026, 8, 9, 0)));  // fixed date, computed for every year
++    TEST_ASSERT_FALSE(byName("sg-national")->when(day(2026, 8, 10, 1)));
++    TEST_ASSERT_TRUE(byName("mothers")->when(day(2026, 5, 10, 0)));  // second Sunday of May
++    TEST_ASSERT_FALSE(byName("mothers")->when(day(2026, 5, 17, 0)));
++    TEST_ASSERT_TRUE(byName("sg-vesak")->when(day(2026, 5, 31, 0)));  // from the generated table
++    TEST_ASSERT_TRUE(byName("pi")->when(day(2026, 3, 14, 6)));
++    TEST_ASSERT_TRUE(byName("pi")->when(day(2024, 3, 14, 4)));
+     SceneCtx b = day(2026, 3, 3, 2);
+     TEST_ASSERT_FALSE(byName("birthday")->when(b));  // not configured
+     b.birthMonth = 3; b.birthDay = 3;
+     TEST_ASSERT_TRUE(byName("birthday")->when(b));
+-    TEST_ASSERT_TRUE(byName("kyiv")->when(day(2026, 5, 31, 0)));      // last Sunday of May 2026
+-    TEST_ASSERT_FALSE(byName("kyiv")->when(day(2026, 5, 24, 0)));
+-    TEST_ASSERT_TRUE(byName("kyiv")->when(day(2027, 5, 30, 0)));
+-    TEST_ASSERT_FALSE(byName("clock-birthday")->when(day(2026, 11, 25, 3)));  // the day it was first flashed
+-    TEST_ASSERT_TRUE(byName("clock-birthday")->when(day(2027, 11, 25, 4)));
+-    SceneCtx u = day(2026, 8, 24, 1);
++    TEST_ASSERT_TRUE(byName("mothers")->when(day(2027, 5, 9, 0)));  // second Sunday again, another year
++    TEST_ASSERT_FALSE(byName("mothers")->when(day(2027, 5, 16, 0)));
++    TEST_ASSERT_TRUE(byName("halloween")->when(day(2026, 10, 31, 6)));
++    TEST_ASSERT_FALSE(byName("halloween")->when(day(2026, 11, 1, 0)));
++    TEST_ASSERT_TRUE(byName("halloween")->when(day(2027, 10, 31, 0)));
++    SceneCtx u = day(2026, 8, 9, 0);
+     u.synced = false;
+-    TEST_ASSERT_FALSE(byName("independence")->when(u));  // unknown date: no holidays
++    TEST_ASSERT_FALSE(byName("sg-national")->when(u));  // unknown date: no holidays
+ }
+ 
+ void test_events_follow_context() {

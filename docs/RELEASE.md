@@ -41,8 +41,14 @@ shared is a fresh, history-free export of one commit, named `sdc2-desk-clock`, s
 ## 3. Create the shared repository (history-free export)
 
 ```sh
-tools/export_release.sh ~/export-sdc2-desk-clock          # DEST must not exist or be empty; optional 2nd argument: a ref (default HEAD)
+EXPORT_ALLOW="andrewng77/sdc2-desk-clock" tools/export_release.sh ~/export-sdc2-desk-clock   # DEST must not exist or be empty; optional 2nd argument: a ref (default HEAD)
 ```
+
+`EXPORT_ALLOW` is required from v0.12 on: `install/install.sh` and `install/install.ps1` carry the public repo's own
+`owner/repo` path, and the owner's login is a substring of it, so the name scan refuses the export without it. Allowing the
+one exact string `andrewng77/sdc2-desk-clock` covers every form that appears (bare, `github.com/...`,
+`raw.githubusercontent.com/...`) and nothing else. Note also that the export archives **HEAD, not the working tree** -- commit
+before exporting, or you will scan the previous commit and wonder why a fix did not take.
 
 What it does (it never pushes and never adds a remote):
 

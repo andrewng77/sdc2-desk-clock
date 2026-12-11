@@ -1,0 +1,316 @@
+No Ukrainian national holiday scenes. These clocks go to homes in Singapore and a Holiday scene fires on the date alone, with no region
+check, so a Singapore clock announced Ukrainian holidays in clean English via i18n's CAPS table (worst case "Independence Day" on 24 August,
+two weeks after our own sg-national scene). Removed entirely (table row, predicate, draw function, sprite data used only by them):
+unity (22.01) march8 (08.03) cosmos (12.04) vyshyvanka (3rd Thursday of May) kyiv (last Sunday of May) constitution (28.06)
+flag-day (23.08) independence (24.08) sept1 (01.09) defenders (01.10) nicholas (06.12), easter (it computed ORTHODOX Easter via
+orthodoxEaster(); Singapore keeps Western Easter/Good Friday), clock-birthday and programmers (owner's call). Gone with them: TULIP, UA_HEART, BELL, GIFT, EGG, EGG_PAT, K_UB, K_UY.
+Kept: april1, pi, may4, valentine, halloween, cat-day, birthday, mothers (second Sunday of May, which is
+Singapore's date too), and every sg-* scene.
+Left on purpose, for another patch to clean: the orphaned CAPS rows in i18n.cpp and the scenetitles.cpp rows for the removed names. They are
+dead string data; nothing looks them up once the scene is gone.
+WARNING: scenes are enumerated by position (sceneAt(i)) and the "anim" settings record stores favourites as a bitmask over that position
+(AnimPrefs::favBits). Removing 14 rows shifts every later scene's index, so any favourites already stored on a clock now point at different
+scenes. A clock with no favourites (the default; "anim" is empty) is unaffected.
+--- a/lib/model/scenes_a.cpp	2026-12-10 18:08:07.399037950 +0800
++++ b/lib/model/scenes_a.cpp	2026-12-10 18:18:12.078953557 +0800
+@@ -26,12 +26,6 @@
+     "bbbbbbbbbb.......hhh"
+     ".bbbbbbbb..........."
+     "..bb.bb.............";
+-const char TULIP[] PROGMEM = "x.x" "xxx" "xxx";
+-const char EGG[] PROGMEM =
+-    "...www..." "..wwwww.." ".wwwwwww." ".wwwwwww." "wwwwwwwww" "wwwwwwwww" "wwwwwwwww" "wwwwwwwww" ".wwwwwww." ".wwwwwww." "..wwwww..";
+-const char EGG_PAT[] PROGMEM =
+-    "...rrr..." "..ryryr.." ".rrrrrrr." ".kykykyk." "kykkkkyky" "yrrrrrrry" "kykkkkyky" ".kykykyk." ".rrrrrrr." ".ryryryr." "..rrrrr..";
+-const char UA_HEART[] PROGMEM = ".bb.bb." "bbbbbbb" "bbbbbbb" "yyyyyyy" ".yyyyy." "..yyy.." "...y...";
+ const char PUMPKIN[] PROGMEM = "...g..." ".ooooo." "ooeoeoo" "ooooooo" "oeeeeeo" ".ooooo.";
+ const char CAKE[] PROGMEM = "..f..f.." "..c..c.." "wwwwwwww" "pppppppp" "wwwwwwww" "pppppppp";
+ 
+@@ -260,68 +254,10 @@
+     return m;
+ }
+ 
+-MascotAt march8(Canvas &c, uint32_t p, uint32_t) {  // 7 red 8 pink 9 amber a green
+-    MascotAt m = M(c, SPR_EAT_A, X0 + int(lroundf(2 * sinf(p / 5.0f))), Y0);
+-    const int X[3] = {146, 154, 162};
+-    const char *MAP[3] = {"x8", "x9", "x7"};
+-    for (int i = 0; i < 3; i++) {
+-        R(c, X[i] + 3, 96 + i * 2, 2, 22 - i * 2, S_A);
+-        art(c, TULIP, 3, X[i], 88 + i * 2, 3, MAP[i]);
+-    }
+-    return m;
+-}
+ 
+-MascotAt easter(Canvas &c, uint32_t p, uint32_t) {  // 7 red 8 yellow 9 black a wood b dark wood c willow d buds
+-    uint32_t q = p % 64;
+-    int stage = q / 12 > 4 ? 4 : int(q / 12);
+-    R(c, 36, 82, 2, 50, S_C);
+-    const int B[6][2] = {{30, 86}, {40, 92}, {31, 100}, {40, 108}, {32, 116}, {41, 122}};
+-    for (auto &b : B) R(c, b[0], b[1], 5, 6, S_D, 3);
+-    R(c, 161, 125, 25, 4, S_A, 2);
+-    R(c, 166, 129, 15, 3, S_B, 1);
+-    for (int i = 0; i < 99; i++) {
+-        char e = char(pgm_read_byte(EGG + i));
+-        if (e == '.') continue;
+-        int r = i / 9, band = r <= 2 ? 1 : r <= 7 ? 2 : 3;
+-        char pc = char(pgm_read_byte(EGG_PAT + i));
+-        uint8_t s = stage < band && stage != 4 ? S_INK : pc == 'y' ? S_8 : pc == 'k' ? S_9 : S_7;
+-        R(c, 160 + (i % 9) * 3, 92 + r * 3, 3, 3, s);
+-    }
+-    MascotAt m = M(c, stage < 4 ? alt2(p, SPR_ARM_A, SPR_ARM_B) : SPR_HAPPY, X0, Y0 + (stage == 4 ? hop(q - 48, 1, 8, 8) : 0));
+-    if (stage < 4) {
+-        int band = stage + 1 > 3 ? 3 : stage + 1, by = band == 1 ? 96 : band == 2 ? 108 : 120;
+-        R(c, 150 + (q % 4) * 2, by - 10, 2, 12, S_A);
+-        R(c, 150 + (q % 4) * 2, by, 3, 3, band == 2 ? S_8 : S_7);
+-    }
+-    return m;
+-}
+ 
+-MascotAt programmers(Canvas &c, uint32_t p, uint32_t) {  // 7 green a grey b dark
+-    for (int i = 0; i < 10; i++) {
+-        uint32_t q = (p * (1 + i % 3) + i * 23) % 120;
+-        R(c, 34 + i * 18, 80 + q % 64, 3, ((i + p / 4) % 2) ? 8 : 4, S_7);
+-    }
+-    MascotAt m = M(c, (p % 2) ? SPR_ARM_A : SPR_ARM_L, X0, Y0);
+-    laptop(c, S_A, S_B);
+-    return m;
+-}
+ 
+-MascotAt independence(Canvas &c, uint32_t p, uint32_t) {  // 7 blue 8 grey 9 yellow
+-    MascotAt m = M(c, SPR_ARM_A, X0, Y0);
+-    R(c, 156, 84, 2, 52, S_8);
+-    for (int k = 0; k < 9; k++) {
+-        float dy = 2 * sinf(p / 2.0f + k * 0.7f);
+-        R(c, 158 + k * 4, 86 + dy, 4, 9, S_7);
+-        R(c, 158 + k * 4, 95 + dy, 4, 9, S_9);
+-    }
+-    return m;
+-}
+ 
+-MascotAt defenders(Canvas &c, uint32_t p, uint32_t t) {  // 7 blue 8 yellow
+-    int beat = (p % 8) < 2 ? 5 : 4;
+-    art(c, UA_HEART, 7, 166 - (beat - 4) * 7, 100 - (beat - 4) * 7, beat, "b7y8");
+-    return M(c, ((t + 3) % 21) < 2 ? SPR_BLINK : SPR_IDLE, X0, Y0);
+-}
+ 
+ MascotAt halloween(Canvas &c, uint32_t p, uint32_t t) {  // 7 orange 8 green 9 glow a ghost b dim glow
+     art(c, PUMPKIN, 7, 164, 112, 4, (p % 7) < 5 ? "o7g8e9" : "o7g8eb");
+@@ -340,16 +276,6 @@
+ 
+ bool on(const SceneCtx &x, int m, int d) { return x.synced && x.month == m && x.day == d; }
+ bool isValentine(const SceneCtx &x) { return on(x, 2, 14); }
+-bool isMarch8(const SceneCtx &x) { return on(x, 3, 8); }
+-bool isEaster(const SceneCtx &x) {
+-    if (!x.synced) return false;
+-    int m, d;
+-    orthodoxEaster(x.year, m, d);
+-    return x.month == m && x.day == d;
+-}
+-bool isProgrammers(const SceneCtx &x) { return x.synced && dayOfYear(x.year, x.month, x.day) == 256; }
+-bool isIndependence(const SceneCtx &x) { return on(x, 8, 24); }
+-bool isDefenders(const SceneCtx &x) { return on(x, 10, 1); }
+ bool isHalloween(const SceneCtx &x) { return on(x, 10, 31); }
+ bool isBirthday(const SceneCtx &x) { return x.birthMonth > 0 && on(x, x.birthMonth, x.birthDay); }
+ 
+@@ -377,11 +303,6 @@
+     {"hide", SceneKind::Daily, false, 50, {K_DARK}, hide, nullptr, nullptr, nullptr},
+     {"yoyo", SceneKind::Daily, false, 48, {K_RED, K_GREY}, yoyo, nullptr, nullptr, nullptr},
+     {"valentine", SceneKind::Holiday, true, 60, {K_RED, K_PINK}, valentine, isValentine, "День закоханих", "14.02"},
+-    {"march8", SceneKind::Holiday, true, 48, {K_RED, K_PINK, K_AMB, K_GRN}, march8, isMarch8, "8 Березня", "08.03"},
+-    {"easter", SceneKind::Holiday, true, 64, {C565(0xC8102E), C565(0xF5C518), C565(0x1C1A17), C565(0xB0603A), C565(0x8A4A1A), C565(0x7A5A3A), C565(0xD8D4CC)}, easter, isEaster, "Великдень", ""},
+-    {"programmers", SceneKind::Holiday, false, 60, {K_GRN, 0, 0, C565(0x9A958C), C565(0x6E6A62)}, programmers, isProgrammers, "День програміста", "13.09"},
+-    {"independence", SceneKind::Holiday, true, 48, {C565(0x2E6BD8), K_GREY, C565(0xF5C518)}, independence, isIndependence, "День Незалежності", ""},
+-    {"defenders", SceneKind::Holiday, true, 48, {C565(0x2E6BD8), C565(0xF5C518)}, defenders, isDefenders, "День захисників", "01.10"},
+     {"halloween", SceneKind::Holiday, true, 60, {C565(0xE8772E), K_GRN, C565(0xFFD86B), C565(0xE8E4DA), C565(0x7A3A10)}, halloween, isHalloween, "Гелловін", "31.10"},
+     {"birthday", SceneKind::Holiday, true, 48, {K_RED, K_PINK, K_AMB, K_GRN, K_BLU, K_AMB, C565(0xFFD86B)}, birthday, isBirthday, "З днем народження!", ""},
+ };
+--- a/lib/model/scenes_b.cpp	2026-12-10 18:08:07.403037941 +0800
++++ b/lib/model/scenes_b.cpp	2026-12-10 18:09:06.587022539 +0800
+@@ -21,8 +21,6 @@
+ const char AQFISH[] PROGMEM = ".ff.f" "ffff." ".ff.f";
+ const char ROCKET[] PROGMEM = "..w.." ".www." ".wbw." ".www." "r.w.r";
+ const char PI_[] PROGMEM = "xxxxx" ".x.x." ".x.x." ".x.x.";
+-const char BELL[] PROGMEM = ".bb." "bbbb" "bbbb" "b..b";
+-const char GIFT[] PROGMEM = ".r." "rrr" "ryr" "rrr";
+ const char BOUQUET[] PROGMEM = "x.x.x" "xxxxx" ".xxx.";
+ 
+ MascotAt M(Canvas &c, const SpriteFrame &f, int x, int y, bool hatOk = true, uint8_t body = S_BODY) {
+@@ -327,14 +325,6 @@
+ // ---- holidays 55-63 ----
+ MascotAt aprilFools(Canvas &c, uint32_t p, uint32_t) { return M(c, (p % 40) < 30 ? SPR_FLIP : SPR_IDLE, X0, Y0, false); }
+ 
+-MascotAt cosmos(Canvas &c, uint32_t p, uint32_t) {  // 7 glass 8 shine
+-    stars(c, p, 10, S_INK);
+-    int y = Y0 - 4 + int(lroundf(3 * sinf(p / 4.0f)));
+-    R(c, 80, y - 8, 80, 52, S_7, 26);  // glass dome behind, mascot inside
+-    MascotAt m = M(c, SPR_IDLE, X0, y, false);
+-    R(c, 96, y - 4, 14, 4, S_8, 2);
+-    return m;
+-}
+ 
+ MascotAt piDay(Canvas &c, uint32_t, uint32_t) {  // 7 crust 8 dark 9 amber
+     R(c, 160, 120, 34, 14, S_7, 6);
+@@ -350,37 +340,9 @@
+     return m;
+ }
+ 
+-MascotAt vyshyvanka(Canvas &c, uint32_t, uint32_t t) {  // 7 linen 8 red 9 black
+-    MascotAt m = M(c, ((t + 7) % 21) < 2 ? SPR_BLINK : SPR_IDLE, X0, Y0, true, S_7);
+-    for (int k = 0; k < 12; k++) R(c, 90 + k * 5, 112 + (k % 2) * 4, 4, 3, k % 3 ? S_8 : S_9);
+-    R(c, 117, 106, 6, 6, S_8, 1);
+-    return m;
+-}
+ 
+-MascotAt constitution(Canvas &c, uint32_t, uint32_t) {  // 7 blue 8 yellow
+-    MascotAt m = M(c, SPR_EAT_A, X0, Y0);
+-    R(c, 152, 104, 28, 32, S_7, 2);
+-    R(c, 164, 112, 6, 12, S_8);
+-    R(c, 161, 112, 12, 3, S_8);
+-    return m;
+-}
+ 
+-MascotAt firstSept(Canvas &c, uint32_t p, uint32_t) {  // 7 bag 8 amber 9 clapper
+-    int sw = int(lroundf(4 * sinf(p / 2.0f)));
+-    R(c, 80, 108, 12, 22, S_7, 3);
+-    R(c, 82, 112, 8, 4, S_8, 1);
+-    MascotAt m = M(c, SPR_ARM_A, X0, Y0);
+-    art(c, BELL, 4, 156 + sw, 92, 4, "b8");
+-    R(c, 162 + sw, 108, 4, 4, S_9, 2);
+-    return m;
+-}
+ 
+-MascotAt nicholas(Canvas &c, uint32_t p, uint32_t) {  // 7 pillow 8 red 9 amber
+-    uint32_t q = p % 60;
+-    R(c, 70, 134, 100, 10, S_7, 5);
+-    if (q > 25) art(c, GIFT, 3, 166, 118, 4, "r8y9");
+-    return M(c, q < 25 ? SPR_SLEEP : SPR_HAPPY, X0, q < 25 ? Y0 + 8 : Y0, q >= 25);
+-}
+ 
+ MascotAt mothersDay(Canvas &c, uint32_t, uint32_t) {  // 7 pink 8 green 9 red
+     MascotAt m = M(c, SPR_EAT_A, X0, Y0);
+@@ -406,18 +368,13 @@
+ bool eMeeting(const SceneCtx &x) { return x.meetingSoon; }
+ bool eAlert(const SceneCtx &x) { return x.alert; }
+ bool hApril1(const SceneCtx &x) { return on(x, 4, 1); }
+-bool hCosmos(const SceneCtx &x) { return on(x, 4, 12); }
+ bool hPi(const SceneCtx &x) { return on(x, 3, 14); }
+ bool hMay4(const SceneCtx &x) { return on(x, 5, 4); }
+-bool hVyshyvanka(const SceneCtx &x) { return x.synced && x.month == 5 && x.day == nthWeekdayOfMonth(x.year, 5, 4, 3); }
+-bool hConstitution(const SceneCtx &x) { return on(x, 6, 28); }
+-bool hSept1(const SceneCtx &x) { return on(x, 9, 1); }
+-bool hNicholas(const SceneCtx &x) { return on(x, 12, 6); }
+ bool hMothers(const SceneCtx &x) { return x.synced && x.month == 5 && x.day == nthWeekdayOfMonth(x.year, 5, 0, 2); }
+ 
+ const uint16_t K_GREY = C565(0xA8A399), K_AMB = C565(0xF0B429), K_GRN = C565(0x5FB97A), K_BLU = C565(0x6AA6F8),
+                K_RED = C565(0xE5484D), K_PINK = C565(0xF08CB0), K_DARK = C565(0x3A3732), K_BROWN = C565(0x7A4A2A),
+-               K_WOOD = C565(0xB0603A), K_ORANGE = C565(0xE8772E), K_UB = C565(0x2E6BD8), K_UY = C565(0xF5C518);
++               K_WOOD = C565(0xB0603A), K_ORANGE = C565(0xE8772E);
+ }  // namespace
+ 
+ const Scene SCENES_B[] PROGMEM = {
+@@ -450,13 +407,8 @@
+     {"selfie", SceneKind::Daily, false, 40, {C565(0x1C1A17), C565(0x2A3A5C)}, selfie, nullptr, nullptr, nullptr},
+     {"catch-drop", SceneKind::Daily, false, 64, {K_BLU}, catchDrop, nullptr, nullptr, nullptr},
+     {"april1", SceneKind::Holiday, true, 40, {}, aprilFools, hApril1, "День сміху", "01.04"},
+-    {"cosmos", SceneKind::Holiday, true, 60, {C565(0x2A3E52), C565(0xB8D8F0)}, cosmos, hCosmos, "День космонавтики", ""},
+     {"pi", SceneKind::Holiday, true, 40, {C565(0xD8A460), K_WOOD, K_AMB}, piDay, hPi, "День числа Пі", "14.03"},
+     {"may4", SceneKind::Holiday, false, 48, {C565(0x7CFF8A), C565(0xB8FFC0)}, mayFourth, hMay4, "May the 4th", "04.05"},
+-    {"vyshyvanka", SceneKind::Holiday, true, 40, {C565(0xEDE6D8), C565(0xC8102E), C565(0x1C1A17)}, vyshyvanka, hVyshyvanka, "День вишиванки", ""},
+-    {"constitution", SceneKind::Holiday, true, 40, {K_UB, K_UY}, constitution, hConstitution, "День Конституції", ""},
+-    {"sept1", SceneKind::Holiday, true, 48, {C565(0x3B7DD8), K_AMB, K_WOOD}, firstSept, hSept1, "День знань", "01.09"},
+-    {"nicholas", SceneKind::Holiday, true, 60, {C565(0xE8E2D4), K_RED, K_AMB}, nicholas, hNicholas, "День Миколая", "06.12"},
+     {"mothers", SceneKind::Holiday, true, 40, {K_PINK, K_GRN, K_RED}, mothersDay, hMothers, "День матері", ""},
+ };
+ const int SCENES_B_N = sizeof(SCENES_B) / sizeof(SCENES_B[0]);
+--- a/lib/model/scenes_c.cpp	2026-12-10 18:08:07.403037941 +0800
++++ b/lib/model/scenes_c.cpp	2026-12-10 18:18:12.078953557 +0800
+@@ -185,34 +185,8 @@
+ }
+ 
+ // ---- holidays ----
+-MascotAt kyiv(Canvas &c, uint32_t p, uint32_t t) {  // 7 trunk 8 crown
+-    R(c, 178, 110, 4, 32, S_7);
+-    R(c, 160, 84, 40, 30, S_8, 12);
+-    const int F[5][2] = {{166, 88}, {182, 86}, {190, 96}, {170, 100}, {184, 104}};
+-    for (auto &f : F) R(c, f[0], f[1] + ((p % 8) < 4 ? 0 : 1), 3, 7, S_INK);
+-    return M(c, ((t + 2) % 21) < 2 ? SPR_BLINK : SPR_IDLE, X0, Y0);
+-}
+ 
+-MascotAt unity(Canvas &c, uint32_t p, uint32_t) {  // 7 friend 8 pole 9 blue a yellow
+-    MascotAt m = M(c, SPR_IDLE, X0 - 22, Y0);
+-    frame(c, ((p >> 2) % 2) ? SPR_HAPPY : SPR_IDLE, 156, 106, 4, S_7);
+-    R(c, 128, 118, 30, 4, S_BODY);
+-    R(c, 186, 90, 2, 30, S_8);
+-    R(c, 188, 90, 12, 5, S_9);
+-    R(c, 188, 95, 12, 5, S_A);
+-    return m;
+-}
+ 
+-MascotAt flagDay(Canvas &c, uint32_t p, uint32_t) {  // 7 pole 8 blue 9 yellow
+-    float rise = fminf(40, (p % 60) * 1.2f);
+-    R(c, 166, 82, 2, 60, S_7);
+-    for (int k = 0; k < 6; k++) {
+-        float dy = 1.5f * sinf(p / 2.0f + k * 0.7f);
+-        R(c, 168 + k * 4, 128 - rise + dy, 4, 7, S_8);
+-        R(c, 168 + k * 4, 135 - rise + dy, 4, 7, S_9);
+-    }
+-    return M(c, SPR_ARM_A, X0 - 10, Y0);
+-}
+ 
+ MascotAt catDay(Canvas &c, uint32_t p, uint32_t) {  // 7 grey 8 ginger 9 pink
+     MascotAt m = M(c, SPR_HAPPY, X0, Y0, false);
+@@ -222,16 +196,6 @@
+     return m;
+ }
+ 
+-MascotAt clockBirthday(Canvas &c, uint32_t p, uint32_t) {  // 7 pink 8 frosting 9 flame a smoke
+-    uint32_t q = p % 48;
+-    bool lit = q < 24;
+-    R(c, 162, 122, 20, 12, S_7, 2);
+-    R(c, 160, 116, 24, 8, S_8, 4);
+-    R(c, 171, 106, 3, 10, S_INK);
+-    if (lit) R(c, 170, 100 - (p % 2), 5, 6, S_9, 3);
+-    else R(c, 170, 96 - float((q - 24) % 12), 5, 5, S_A, 3);
+-    return M(c, lit ? SPR_HAPPY : SPR_EAT_B, X0, Y0);
+-}
+ 
+ // ---- stage-2 events ----
+ MascotAt allClear(Canvas &c, uint32_t p, uint32_t) {  // 7 khaki 8 green
+@@ -267,16 +231,7 @@
+ }
+ 
+ bool on(const SceneCtx &x, int m, int d) { return x.synced && x.month == m && x.day == d; }
+-bool hKyiv(const SceneCtx &x) {
+-    if (!x.synced || x.month != 5) return false;
+-    int d = nthWeekdayOfMonth(x.year, 5, 0, 5);
+-    if (d > 31) d -= 7;  // last Sunday of May
+-    return x.day == d;
+-}
+-bool hUnity(const SceneCtx &x) { return on(x, 1, 22); }
+-bool hFlag(const SceneCtx &x) { return on(x, 8, 23); }
+ bool hCat(const SceneCtx &x) { return on(x, 8, 8); }
+-bool hClock(const SceneCtx &x) { return on(x, 11, 25) && x.year > 2026; }  // first flashed 25.11.2026
+ bool eBored(const SceneCtx &x) { return x.bored; }
+ bool eGoodnight(const SceneCtx &x) { return x.goodnight && !x.weekClosed; }
+ bool eClosed(const SceneCtx &x) { return x.goodnight && x.weekClosed; }
+@@ -286,7 +241,7 @@
+ bool eMeetingNow(const SceneCtx &x) { return x.meetingNow; }
+ 
+ const uint16_t K_GREY = C565(0x9A958C), K_AMB = C565(0xF0B429), K_GRN = C565(0x5FB97A), K_BLU = C565(0x6AA6F8),
+-               K_RED = C565(0xE5484D), K_PINK = C565(0xF08CB0), K_UB = C565(0x2E6BD8), K_UY = C565(0xF5C518),
++               K_RED = C565(0xE5484D), K_PINK = C565(0xF08CB0),
+                K_WOOD = C565(0x7A5A3A);
+ }  // namespace
+ 
+@@ -305,11 +260,7 @@
+     {"bored", SceneKind::Event, true, 60, {C565(0x8A8478)}, bored, eBored, nullptr, nullptr, 15},
+     {"goodnight", SceneKind::Event, true, 60, {C565(0x5E5A53), C565(0x3A3220)}, goodnight, eGoodnight, nullptr, nullptr, 60},
+     {"closed", SceneKind::Event, true, 48, {C565(0x8A8478), C565(0x8A5A2A)}, closed, eClosed, "До понеділка!", "", 120},
+-    {"kyiv", SceneKind::Holiday, true, 48, {K_WOOD, C565(0x2E7A3A)}, kyiv, hKyiv, "День Києва", "", 0},
+-    {"unity", SceneKind::Holiday, true, 48, {C565(0xE8A07A), C565(0x8A8478), K_UB, K_UY}, unity, hUnity, "День Соборності", "22.01", 0},
+-    {"flag-day", SceneKind::Holiday, true, 60, {C565(0xA8A399), K_UB, K_UY}, flagDay, hFlag, "День Прапора", "23.08", 0},
+     {"cat-day", SceneKind::Holiday, true, 48, {C565(0x8A8478), C565(0xE8A060), K_PINK}, catDay, hCat, "День кота", "08.08", 0},
+-    {"clock-birthday", SceneKind::Holiday, true, 48, {K_PINK, C565(0xF4D8E0), K_AMB, C565(0x8A8478)}, clockBirthday, hClock, "Свято годинника", "25.11", 0},
+     {"all-clear", SceneKind::Event, true, 48, {C565(0x5B6B3A), K_GRN}, allClear, eAllClear, nullptr, nullptr, 10},
+     {"storm", SceneKind::Event, true, 60, {C565(0x5A5A5A), K_BLU, K_AMB, C565(0x3B7DD8), C565(0x8A8478)}, storm, eStorm, nullptr, nullptr, 30},
+     {"fog", SceneKind::Event, true, 60, {C565(0x55524C)}, fog, eFog, nullptr, nullptr, 40},

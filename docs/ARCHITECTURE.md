@@ -206,7 +206,9 @@ Image size, **measured** with `stat -c %s port/build/deskclock.bin`; hard cap **
 | 0.2 | 737,024 | 41,216 | weather +19.4 KB (HTTP client 14.9 of it), Wi-Fi from stock, safety core +0.4 KB |
 | 0.3 | 743,776 | 34,464 | SG scenes |
 | 0.4 | 742,896 | 35,344 | hardening |
-| 0.5 | **765,728** | **12,512** | slideshow +22.5 KB (littlefs ro +3, tjpgd +5.7, AnimatedGIF +8.6 KB, plus our code) |
+| 0.5 | 765,728 | 12,512 | slideshow +22.5 KB (littlefs ro +3, tjpgd +5.7, AnimatedGIF +8.6 KB, plus our code) |
+| 0.6 / 0.7 | 770,272 | 7,968 | humidity, SG festive overlays, 12-hour mode (+2.1 KB) |
+| Dec 2026 (unreleased) | **767,200** | **11,040** | `0012` settings page English-only **-3,360**; `0013` no-host awake, `IP_EVENT_STA_LOST_IP`, SNTP rotation, together about +290 |
 
 Trims behind these numbers: fonts 170,271 -> 51,715 bytes (ASCII + a few symbols, 4-bit glyph alpha, one copy per font as C++17
 inline variables); portal/QR/wifisetup stubbed. Each is in `DECISIONS.md`.

@@ -231,6 +231,13 @@ for s in $(git ls-files -oi --exclude-standard 2>/dev/null | grep -E '(^|/)secre
 done
 [ $sec = 0 ] && gate PASS "release .bin carries no string from a gitignored secrets.h ($([ $seen = 1 ] && echo checked || echo 'none present'))"
 
+# d7: Ukrainian text stays out of the release .bin (patch 0014). What remains is the holiday-card captions in scenes_a/b/c.cpp (the oblast list and
+# " область" went with the air-raid alerts, patch 0020). COUNT of multi-letter Cyrillic UTF-8 runs. Non-zero proves the scan works; a different number means
+# either a stale patched tree (L15: a new patch needs `idf.py reconfigure`) or a change to that data. Update EXPECT with the change.
+CYR_EXPECT=17
+cyr=$(python3 -I -c 'import re,sys; print(len(re.findall(rb"(?:[\xd0\xd1][\x80-\xbf]){2,}", open(sys.argv[1], "rb").read())))' "$BIN")
+[ "$cyr" = "$CYR_EXPECT" ] && gate PASS "release .bin has $cyr multi-letter Cyrillic runs (holiday captions only)" || gate FAIL "release .bin has $cyr Cyrillic runs, expected $CYR_EXPECT (stale patched tree? run idf.py reconfigure)"
+
 # ---------------------------------------------------------------- summary
 echo "== summary"
 printf '  clang-tidy %s | cppcheck %s | gcc %s | pyflakes %s | gate failures %s | skipped:%s\n' \

@@ -125,5 +125,7 @@ sc_verdict_t sc_flash_verdict(bool ap_started, bool token_ready, bool token_ok)
 
 bool sc_ap_allows(bool ap_up, bool from_ap, sc_route_t route)
 {
-    return !(ap_up && from_ap) || route == SC_ROUTE_STATUS || route == SC_ROUTE_REVERT;
+    // The setup page is reachable from the AP because that is the only way a clock with no network can be given one. The route
+    // carries its own authorisation (a code shown on the clock's screen), checked in its handler, not here.
+    return !(ap_up && from_ap) || route == SC_ROUTE_STATUS || route == SC_ROUTE_REVERT || route == SC_ROUTE_SETUP;
 }

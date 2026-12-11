@@ -98,7 +98,7 @@ All four safety nets were proven on real hardware (see `SAFETY.md`). Everything 
 | Doc | Content |
 |---|---|
 | [SETUP-GUIDE.md](SETUP-GUIDE.md) | Step-by-step for end users, unboxing to a working clock |
-| [PROVISIONING.md](PROVISIONING.md) | Batch runbook: flash several clocks in a row, no pairing (new owner pairs) |
+| [PROVISIONING.md](PROVISIONING.md) | Batch runbook: flash several clocks in a row, no pairing (new owner pairs); section 6 is the checklist before giving one away |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Boot order, shims, patch system, budgets, hand-off state machine, slideshow, weather, holidays |
 | [DEVICE-FACTS.md](DEVICE-FACTS.md) | Every hardware/firmware fact, how it was established, assumed vs measured |
 | [SAFETY.md](SAFETY.md) | The four safety nets, the rescue AP, residual risk, serial recovery |

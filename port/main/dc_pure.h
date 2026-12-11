@@ -76,3 +76,21 @@ struct DcU8Io {   // set() writes AND commits
 };
 bool dc_h12_load(const DcU8Io *io, void *ctx);              // 12 h (true) unless a stored 0 says 24 h; absent, unreadable or any other value: true
 bool dc_h12_save(const DcU8Io *io, void *ctx, bool on);
+
+// ---- the device token's second copy: NVS blob "token" in our own namespace, apart from upstream's settings record ----
+// Without it a lost record means a new token, a locked-out computer and no /safety/revert. Same I/O table as DcStore (key "token" only).
+bool dc_token_valid(const char *t);                                     // 16..64 characters of [A-Za-z0-9] (upstream's validToken)
+bool dc_token_load(const DcStoreIo *io, void *ctx, char out[65]);       // false (out[0] = 0): absent, unreadable or not a valid token
+bool dc_token_save(const DcStoreIo *io, void *ctx, const char *token);  // writes only when it differs; false: invalid, or the write failed
+
+// ---- Wi-Fi setup page helpers ----
+// The 6-character code shown on the screen and quoted back by the setup form. Alphabet: no 0 o 1 l i (read off a 240x240 screen).
+// Deterministic in rnd: FNV-1a over its 4 bytes, then one more FNV step per character, taking the high bits.
+extern "C" void dc_setup_code_make(uint32_t rnd, char out[7]);   // main.c too (main_api.h)
+// Case-insensitive, constant-time compare. False if either is NULL or submitted is not exactly 6 characters.
+bool dc_setup_code_ok(const char *expected, const char *submitted);
+
+// One field of an application/x-www-form-urlencoded body, percent-decoded (+ is a space), always NUL-terminated. The key must be a
+// whole field name. False with out[0] = 0 if absent, out_sz is 0, the value does not fit (never truncated), or a % is not followed
+// by two hex digits (or decodes to NUL). An empty value is true. Reads nothing past the NUL; allocates nothing.
+bool dc_form_field(const char *body, const char *key, char *out, size_t out_sz);

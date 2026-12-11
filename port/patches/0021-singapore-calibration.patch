@@ -1,0 +1,99 @@
+Calibrate for Singapore (owner decision). Two upstream defaults assume a temperate climate.
+  season.cpp  seasonLayer() branched on the month: autumn leaves (9-11), spring flowers (3-5), summer grass / sun / butterfly (6-8), and a winter
+              fallback (snowdrifts, two snowy firs, falling flakes) for everything else. Singapore has none of those, and port/sg/festive.cpp drew the
+              Chinese New Year lanterns and oranges on top of the snowdrifts. Only the summer branch is kept and it is unconditional (an unsynced clock
+              passes month 0, which used to land in winter). The FIR[] sprite and the D[5][4] drift table were used only by the winter branch and are
+              gone. `month` stays in the signature (screens.cpp and scene.h call it) and is silenced with (void)month, as elsewhere in this tree.
+              festiveLayer(c, t, moving) is still called last, unchanged.
+  info.cpp    weatherKind(): Hot from 28 deg C became Hot from 33 deg C. 28 is an ordinary Singapore day, so the ice-cream Event scene played about
+              hourly all year.
+Test amended, not deleted: test_info test_weather_kind_for_scenes asserted Hot at 31 deg C. It now asserts Clear at 31 and 32 and Hot at 33 (the
+test count is unchanged).
+
+diff -ruN -x '*.orig' -x .stamp a/lib/model/info.cpp b/lib/model/info.cpp
+--- a/lib/model/info.cpp	2026-12-10 20:57:24.537678382 +0800
++++ b/lib/model/info.cpp	2026-12-10 20:59:08.121690084 +0800
+@@ -40,7 +40,7 @@
+     if (g == 6) return Weather::Snow;
+     if (g == 7) return Weather::Fog;
+     if (w.wind >= 10) return Weather::Wind;
+-    if (w.temp >= 28) return Weather::Hot;
++    if (w.temp >= 33) return Weather::Hot;
+     return Weather::Clear;
+ }
+ 
+diff -ruN -x '*.orig' -x .stamp a/lib/model/season.cpp b/lib/model/season.cpp
+--- a/lib/model/season.cpp	2026-12-10 20:57:19.685697419 +0800
++++ b/lib/model/season.cpp	2026-12-10 20:59:08.117690097 +0800
+@@ -6,49 +6,14 @@
+ // Coordinates are screen px; the clock shows x 43..195 of the stage (it is drawn 1.2x larger and cropped).
+ 
+ void seasonLayer(Canvas &c, int month, uint32_t t, bool moving) {
+-    if (month >= 9 && month <= 11) {  // autumn: leaf pile, a few falling leaves
+-        const uint8_t L[3] = {S_BODY, S_HATR, S_LID};
+-        for (int i = 0; i < 10; i++) R(c, 47 + i * 15, 144 + (i % 2), 8, 4, L[i % 3], 2);
+-        if (moving)
+-            for (int i = 0; i < 3; i++)
+-                R(c, 52 + (i * 61) % 130 + 6 * sinf((t + i * 5) / 4.0f), 80 + (t * (1 + i % 2) + i * 23) % 60, 5, 4, L[i], 2);
+-    } else if (month >= 3 && month <= 5) {  // spring: flowers along the bottom, a drifting petal
+-        for (int i = 0; i < 8; i++) {
+-            R(c, 52 + i * 20, 138, 2, 9, S_F);
+-            R(c, 50 + i * 20, 134, 6, 4, i % 2 ? S_HATR : S_HATW, 2);
+-        }
+-        if (moving) R(c, 190 - (t * 2) % 144, 92 + 8 * sinf(t / 5.0f), 3, 2, S_HATW);
+-    } else if (month >= 6 && month <= 8) {  // summer: grass tufts, small sun, a butterfly
+-        for (int i = 0; i < 12; i++) R(c, 48 + i * 13, 142 + (i % 3), 3, 7, S_F);
+-        R(c, 180, 84, 10, 10, S_INK, 5);
+-        if (moving) {
+-            float bx = 110 + 55 * sinf(t / 9.0f), by = 98 + 6 * sinf(t / 4.0f);
+-            int w = (t % 2) ? 5 : 2;
+-            R(c, bx - w, by, w, 5, S_HATW, 2);
+-            R(c, bx + 2, by, w, 5, S_HATW, 2);
+-        }
+-    } else {  // winter (outside the New Year season, which has its own snow): drift, two snowy firs, a few flakes
+-        const int D[5][4] = {{40, 140, 34, 10}, {66, 142, 40, 8}, {98, 141, 46, 9}, {136, 142, 36, 8}, {160, 139, 40, 11}};
+-        for (auto &d : D) R(c, d[0], d[1], d[2], d[3], S_HATW, 5);
+-        // No garland: the lit tree belongs to the New Year scenery. c = snow cap, g = needles, t = trunk.
+-        static const char *const FIR[] = {"....c....", "...cgc...", "..ggggg..", "...cgc...", "..cgggc..", ".ggggggg.",
+-                                          "..cgggc..", ".cgggggc.", "ggggggggg", "....t....", "....t...."};
+-        const int FX[2] = {47, 167}, FY[2] = {104, 110};
+-        for (int f = 0; f < 2; f++)
+-            for (int r = 0; r < 11; r++)
+-                for (int k = 0; FIR[r][k]; k++) {
+-                    char ch = FIR[r][k];
+-                    if (ch != '.') R(c, FX[f] + 3 * k, FY[f] + 3 * r, 3, 3, ch == 'g' ? S_F : ch == 'c' ? S_HATW : S_LID);
+-                }
+-        if (moving)
+-            for (int i = 0; i < 4; i++) {
+-                int x = 48 + (i * 37) % 144 + int(lroundf(3 * sinf((t + i * 9) / 7.0f)));
+-                int y = 80 + int((t * (1 + i % 2) / 2 + i * 23) % 58);
+-                if (i % 3 == 0) {  // a small plus reads as a flake after the 1.2x scale; plain dots do not
+-                    R(c, x, y + 1, 3, 1, S_HATW);
+-                    R(c, x + 1, y, 1, 3, S_HATW);
+-                } else R(c, x, y, 2, 2, S_HATW);
+-            }
++    (void)month;  // Singapore has no autumn, spring or winter: the summer scenery (grass, a small sun, a butterfly) all year
++    for (int i = 0; i < 12; i++) R(c, 48 + i * 13, 142 + (i % 3), 3, 7, S_F);
++    R(c, 180, 84, 10, 10, S_INK, 5);
++    if (moving) {
++        float bx = 110 + 55 * sinf(t / 9.0f), by = 98 + 6 * sinf(t / 4.0f);
++        int w = (t % 2) ? 5 : 2;
++        R(c, bx - w, by, w, 5, S_HATW, 2);
++        R(c, bx + 2, by, w, 5, S_HATW, 2);
+     }
+     festiveLayer(c, t, moving);  // port/sg/festive.cpp: festival decorations on top of the season
+ }
+diff -ruN -x '*.orig' -x .stamp a/test/test_info/test_main.cpp b/test/test_info/test_main.cpp
+--- a/test/test_info/test_main.cpp	2026-12-10 20:58:32.973705464 +0800
++++ b/test/test_info/test_main.cpp	2026-12-10 20:59:12.917697056 +0800
+@@ -36,7 +36,9 @@
+     TEST_ASSERT_EQUAL(int(Weather::Snow), int(weatherKind(WeatherNow{601, -2, 3, 0, false})));
+     TEST_ASSERT_EQUAL(int(Weather::Fog), int(weatherKind(WeatherNow{741, 5, 1, 0, false})));
+     TEST_ASSERT_EQUAL(int(Weather::Clear), int(weatherKind(WeatherNow{800, 20, 2, 0, false})));
+-    TEST_ASSERT_EQUAL(int(Weather::Hot), int(weatherKind(WeatherNow{800, 31, 2, 0, false})));
++    TEST_ASSERT_EQUAL(int(Weather::Clear), int(weatherKind(WeatherNow{800, 31, 2, 0, false})));  // 31 deg is an ordinary Singapore day (0021: Hot from 33)
++    TEST_ASSERT_EQUAL(int(Weather::Clear), int(weatherKind(WeatherNow{800, 32, 2, 0, false})));
++    TEST_ASSERT_EQUAL(int(Weather::Hot), int(weatherKind(WeatherNow{800, 33, 2, 0, false})));
+     TEST_ASSERT_EQUAL(int(Weather::Wind), int(weatherKind(WeatherNow{803, 12, 12, 0, false})));
+     TEST_ASSERT_EQUAL(int(Weather::Clear), int(weatherKind(WeatherNow{803, 12, 3, 0, false})));  // clouds: no special scene
+ }

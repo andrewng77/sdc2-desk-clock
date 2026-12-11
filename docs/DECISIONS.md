@@ -163,6 +163,47 @@ Prompted by the full review of v0.2 ("supervised install: yes; share as-is: no")
   holds them. A fresh export is simpler and safer to verify than a rewrite, and avoids trusting a rewrite tool with a secret. Images were
   deleted (all old `dist/` binaries, including v0.1) and `*.bin`, `backup/`, `*.sha256`, `clock-backup-*` are gitignored.
 
+## D17. No Ukrainian holiday scenes (2026-12-10, patch 0018)
+
+- **Decision.** Fourteen Holiday scenes are removed: unity, march8, cosmos, vyshyvanka, kyiv, constitution, flag-day, independence, sept1,
+  defenders, nicholas, easter, clock-birthday and programmers. Kept: april1, pi, may4, valentine, halloween, cat-day, birthday, mothers
+  (second Sunday of May, Singapore's date too) and every `sg-*` scene.
+- **Alternatives.** A region check on the predicates; keep them and only translate the captions; leave them (D10 chose Singapore dates but did
+  not remove upstream's).
+- **Why.** The clocks are gifts for homes in Singapore. A scene fires on the date alone, and `i18n.cpp` shows its caption in clean English, so
+  a Singapore clock announced "Independence Day" on 24 August, two weeks after its own National Day. `easter` computed the *Orthodox* date
+  (`orthodoxEaster`), which differs from Western Easter in most years and from Singapore's Good Friday. Removing is smaller than a region
+  mechanism the clock has no input for. The orphaned `CAPS` and `scenetitles` rows were left for a separate cleanup.
+- **Consequence.** Scenes are addressed by position and favourites are a bitmask over that position, so every scene after the first removed
+  row moves: favourites stored before this image point at other scenes. Clocks with no favourites are unaffected.
+
+## D18. No air-raid alerts (2026-12-10, patch 0020)
+
+- **Decision.** The alert feature is removed: the fetch of `http://ubilling.net.ua/aerialalerts/`, its parsing and scheduling, the alert cards, the
+  threat / partial levels and tones, the `" область"` shortening, the `region` and `atok` handlers in `api.cpp`, and the alert section of the
+  settings page with its oblast array.
+- **Alternatives.** Leave it (the setting is empty by default, so nothing fetches); remove only the fetch.
+- **Why.** The clock polled a Ukrainian server every 30 s whenever `region` was non-empty, about 2,880 requests a day from a Singapore living
+  room, for a feature the owner does not want and the README already called "not useful here and not tested". Nothing a recipient can set
+  from the page now turns it on. The page's script was checked to still parse: deleting `const R=[...]` while `R.map` stayed in the fill
+  routine would have thrown and left the settings page blank.
+- **Left alone on purpose.** `settings.cpp` and `device.cpp` still hold `region` and `atok` (the record is `key=value` and unknown keys are
+  skipped, so an old record loads either way); `i18n.cpp`, `scenetitles.cpp` and `scenes_*.cpp` keep the "alert" and "all-clear" scenes, which
+  nothing can trigger now. Keeping the rows keeps every scene index (D17). Removing them is a separate cleanup.
+- **Consequence.** `test_info` 24 -> 15: nine tests covered only alerts and went with the feature (listed in the patch header). A meeting test
+  and a message test were reworked, not deleted. The `claude-clock` program on a computer still knows `region`; its POSTs are ignored.
+
+## D19. Calibrated for Singapore (2026-12-10, patch 0021)
+
+- **Decision.** `seasonLayer()` keeps only the summer branch (grass, a small sun, a butterfly), unconditionally; the autumn, spring and winter
+  branches and the data used only by winter (`FIR[]`, `D[5][4]`) are removed. `weatherKind()` reports Hot from 33 °C instead of 28 °C.
+- **Alternatives.** Choose the branch from a latitude or region setting the clock has no input for; keep winter off only for months 12-2.
+- **Why.** Singapore has no autumn, spring or snow, and `festive.cpp` drew the Chinese New Year lanterns and oranges on top of the winter
+  snowdrifts. 28 °C is an ordinary day there, so the ice-cream Event scene played about hourly all year. An unsynced clock passes month 0,
+  which used to land in the winter branch; it now shows grass like every other state.
+- **Consequence.** The `month` parameter is unused (kept for the signature, `(void)month`). `test_info`'s Hot assertion moved from 31 °C to
+  33 °C (31 and 32 are now Clear); no test was deleted.
+
 ## D16. Smaller decisions that shaped the code
 
 | Decision | Reason |

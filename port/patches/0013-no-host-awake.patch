@@ -1,0 +1,63 @@
+A clock with no host program stays awake, and drops the host-only gauges. Upstream's desk companion picks Screen::Sleep after an hour
+without an /api/event (model.cpp, AWAY_SLEEP_MS) and its own test asserts that ("test_day_stays_awake_until_an_hour_without_mac"), so the
+library keeps that default and the port turns the new behaviour on at boot -- the same shape as patch 0011's 12-hour default. With it on, a
+clock that has NEVER seen an event is never "away": it keeps the clock face, the weather card and the idle/holiday scenes by day. Once a
+computer has talked to it, nothing changes: the clock follows that computer and sleeps when it is quiet. Night dimming is untouched.
+Second hunk: with no host, m.hasLimits() is false, so the 5h/7d rails would paint a dim grey "0" with an empty bar on both sides of the
+clock forever; they are skipped in that state only.
+diff -ruN a/lib/model/model.cpp b/lib/model/model.cpp
+--- a/lib/model/model.cpp	2026-12-08 16:48:53.101936643 +0800
++++ b/lib/model/model.cpp	2026-12-08 16:48:53.145688578 +0800
+@@ -199,6 +199,11 @@
+     if (h5_.pct < 95 && d7_.pct < 95) limitHit_ = false;  // the window reset
+ }
+ 
++
++static bool s_awakeWithoutHost = false;   // the port sets this true at boot; upstream's host tests rely on the default
++void modelAwakeWithoutHost(bool on) { s_awakeWithoutHost = on; }
++bool modelAwakeWithoutHost() { return s_awakeWithoutHost; }
++
+ View Model::view(uint32_t nowMs, const LocalTime &t) const {
+     View v{Screen::Clock, nullptr, isNight(t, nightFrom_, nightTo_), brightDay_};
+     const ClaudeSession *perm = nullptr, *work = nullptr, *turn = nullptr, *err = nullptr;
+@@ -219,7 +224,9 @@
+     else if (helloSeen_ && nowMs - helloAtMs_ < HELLO_SHOW_MS) pick(Screen::Hello, nullptr);
+     else {
+         // awake (idle scenes) until an hour of quiet by day, half an hour in the evening
+-        bool away = nowMs - lastEventMs_ > (t.hour >= EVENING_FROM_H ? EVENING_SLEEP_MS : AWAY_SLEEP_MS);
++        // no host has ever spoken to this clock -> never "away" (modelAwakeWithoutHost; off in the library's own tests)
++        bool away = (everEvent_ || !s_awakeWithoutHost) &&
++                    nowMs - lastEventMs_ > (t.hour >= EVENING_FROM_H ? EVENING_SLEEP_MS : AWAY_SLEEP_MS);
+         bool limitHit = limitHit_ || (hasLimits_ && !limitsStale(nowMs) && (h5_.pct >= 100 || d7_.pct >= 100));
+         if (!t.synced) pick(Screen::Boot, nullptr);  // booting / connecting: no time yet
+         else if (v.night && !alert_) pick(Screen::Sleep, nullptr);
+diff -ruN a/lib/model/model.h b/lib/model/model.h
+--- a/lib/model/model.h	2026-12-08 16:48:53.097959194 +0800
++++ b/lib/model/model.h	2026-12-08 16:48:53.137733681 +0800
+@@ -95,6 +95,13 @@
+ constexpr uint32_t AWAY_SLEEP_MS = 60u * 60u * 1000u;  // day: no Mac events for an hour -> mascot sleeps too
+ constexpr uint32_t EVENING_SLEEP_MS = 30u * 60u * 1000u;  // after 18:00: work is over sooner
+ constexpr int EVENING_FROM_H = 18;
++
++// A clock with no host program has nobody to be "away" from. Upstream's desk companion sleeps after an hour of quiet
++// (its own test asserts that), so the library keeps that behaviour by default and the port turns this on at boot, the
++// same way patch 0011 handles the 12-hour default. With it on, a clock that has never seen an /api/event stays on the
++// clock face by day; once a computer has ever talked to it, it follows that computer exactly as before.
++void modelAwakeWithoutHost(bool on);
++bool modelAwakeWithoutHost();
+ constexpr uint32_t BORED_MS = 30u * 60u * 1000u;       // day: 30 min without events -> "bored" scene
+ constexpr uint32_t GREET_SHOW_MS = 8000;               // first event after BORED_MS -> greeting
+ constexpr uint32_t LIMITS_STALE_MS = 10u * 60u * 1000u;
+diff -ruN a/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp	2026-12-08 16:48:53.105914092 +0800
++++ b/src/screens.cpp	2026-12-08 16:48:53.145688578 +0800
+@@ -1047,7 +1047,8 @@
+     }
+     if (v.screen != Screen::Sleep) {
+         topBar(m, v, lt, net);
+-        gauges(m, now, epoch);
++        // With no host there are no limits to show: the 5h/7d rails would be a permanent dim grey "0" on both sides.
++        if (!(modelAwakeWithoutHost() && !m.everHadEvent() && !m.hasLimits())) gauges(m, now, epoch);
+     }
+     switch (v.screen) {
+         case Screen::Clock: drawClockTime(lt, now, false); break;

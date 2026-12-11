@@ -1,0 +1,50 @@
+The pairing screen shows the command to run, and the boot screen shows the clock's address instead of the network name.
+
+drawPair printed "claude-clock.local · <ip>", but mDNS is a stub in this port so that name can never resolve, and the person
+reading the screen is about to type a command they would otherwise have to construct: it now shows "claude-clock setup --ip <ip>"
+with the clock's own address filled in, on two lines because the longest address makes one line wider than the screen at F_S3.
+
+drawBoot printed net.ssid, which on a clock provisioned over a throwaway network before being given away is the provisioner's
+network name in someone else's house. It now shows "joining..." until the station has an address and the address after that.
+The address is on screen because this port has no mDNS: when the router moves the clock, the host tool keeps posting hooks to
+the old address and the screen simply goes quiet, and the owner needs to read the new address without logging into a router.
+The row is drawn outside drawBoot's draw-once block, because the first frame is drawn before the station has joined.
+
+diff -ruN -x .stamp -x '*.stamp' base/src/screens.cpp b/src/screens.cpp
+--- a/src/screens.cpp	2026-12-11 12:05:12.233607174 +0800
++++ b/src/screens.cpp	2026-12-11 12:30:55.622181620 +0800
+@@ -511,10 +511,20 @@
+         text(F_TOP, "CLAUDE CLOCK", lay::CX, lay::TOP_BASE, col::MUTED, col::BG, C_BASELINE);
+         text(F_S, "Wi-Fi", X0 + 14, Y_WIFI, col::INK, col::BG, ML_DATUM);
+         text(F_S, tr(T_BOOT_TIME), X0 + 14, Y_TIME, col::INK, col::BG, ML_DATUM);
+-        text(F_S3, fitText(F_S3, net.ssid, 90), X1, Y_WIFI, col::MUTED, col::BG, MR_DATUM);
++        text(F_S3, "joining...", X1, Y_WIFI, col::MUTED, col::BG, MR_DATUM);
+         text(F_S3, "NTP", X1, Y_TIME, col::MUTED, col::BG, MR_DATUM);
+         text(F_S3, "v" FW_VERSION, lay::CX, lay::BOTTOM_BASE, col::DIM, col::BG, C_BASELINE);
+     }
++    // The address replaces "joining..." the moment there is one. This must sit outside the draw-once block above: on a
++    // cold boot the first frame is drawn before the station has joined, so a one-shot draw shows "joining..." for the
++    // whole boot. This port has no mDNS, so the IP is the only handle the host tool has, and when DHCP moves the clock
++    // the hooks keep posting to the old address and the screen simply goes quiet.
++    String wifiRow = net.connected ? WiFi.localIP().toString() : String("joining...");
++    if (lineCache[1] != wifiRow) {
++        lineCache[1] = wifiRow;
++        tft.fillRect(X1 - 104, Y_WIFI - 10, 105, 21, col::BG);   // right-aligned: clear before redrawing a shorter string
++        text(F_S3, wifiRow, X1, Y_WIFI, col::MUTED, col::BG, MR_DATUM);
++    }
+     String detail = net.connected ? String(tr(T_SYNCING))
+                   : String(tr(T_CONNECTING)) + net.attempts;
+     if (lineCache[2] != detail) {
+@@ -655,8 +665,10 @@
+     tft.fillRoundRect(lay::CX - 90, 92, 180, 48, 8, col::CARD);
+     text(F_H, code, lay::CX, 116, col::AMBER, col::CARD, MC_DATUM);
+     text(F_S3, tr(T_PAIR_VALID), lay::CX, 162, col::MUTED, col::BG, MC_DATUM);
+-    text(F_S3, String("claude-clock.local · ") + WiFi.localIP().toString(), lay::CX, lay::BOTTOM_BASE, col::DIM, col::BG,
+-         C_BASELINE);
++    // DeskClock port: mDNS is a stub here, so "claude-clock.local" never resolves; show the command to type, address filled in.
++    // Two lines: with the widest address (15 characters) one line is wider than the 240 px screen at F_S3 and clips.
++    text(F_S3, "claude-clock setup", lay::CX, lay::BOTTOM_BASE - 18, col::DIM, col::BG, C_BASELINE);
++    text(F_S3, String("--ip ") + WiFi.localIP().toString(), lay::CX, lay::BOTTOM_BASE, col::DIM, col::BG, C_BASELINE);
+     (void)now;
+ }
+ 

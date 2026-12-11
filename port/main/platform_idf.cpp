@@ -15,6 +15,8 @@
 #include "dc_pure.h"
 #include "main_api.h"
 #include "clock12.h"
+#include "device.h"   // tokenBackupLoad / tokenBackupSave (patch 0022)
+#include "device.h"   // tokenBackupLoad / tokenBackupSave (patch 0022)
 
 HardwareSerial Serial;
 EspClass ESP;
@@ -99,6 +101,34 @@ void configTime(const char *tz, const char *server1, const char *) {
     esp_sntp_init();
 }
 
+// Called from the firmware task (port_main.cpp), not from main.c's 1 Hz tick: that tick is the safety net's heartbeat
+// (sc_tick, the rescue AP, the crash counter, the kept write) and must not wait on lwIP. Driven by elapsed time rather
+// than by a call count, because the firmware loop runs far faster than once a second.
+// CONFIG_LWIP_SNTP_MAX_SERVERS is 1 and frozen with sdkconfig.defaults, so there is only one slot: that is why this
+// rotates the slot instead of configuring several servers. What it covers: DNS that fails or is hijacked for ONE name,
+// and one provider being unreachable or wrong. Without it, a clock with no computer sits on the boot screen for good --
+// no time, no weather, no scenes.
+// What it does NOT cover: a network that blocks outbound UDP/123. All three names are NTP on that port, so rotating
+// between them cannot help; that would need a time source which is not NTP, e.g. the Date header of an HTTP response.
+// No hard-coded IP: it could rot.
+void dc_ntp_tick(void) {
+    static const char *const names[] = {"pool.ntp.org", "time.google.com", "time.cloudflare.com"};
+    static uint32_t last_ms, idx;
+    static bool started;
+    uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (!started) { started = true; last_ms = ms; return; }
+    if (ms - last_ms < 120000) return;          // cheap check first: the clock-reading below is not free
+    last_ms = ms;
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    if (t.tm_year >= 120) return;               // same test as upstream's LocalTime.synced (src/main.cpp)
+    idx = (idx + 1) % 3;
+    if (esp_sntp_enabled()) esp_sntp_stop();
+    esp_sntp_setservername(0, names[idx]);
+    esp_sntp_init();
+}
+
 // ---- the raw flash store, on NVS --------------------------------------------------------------------------------------
 // store.cpp keeps two A/B record pairs in 4 KB flash sectors of the stock data area: settings at 0x3F6000/0x3F7000 and
 // (unused here, the setup portal is gone) a Wi-Fi record at 0x3F8000/0x3F9000. This build never touches the stock raw
@@ -126,6 +156,17 @@ bool EspClass::flashRead(uint32_t addr, uint32_t *dst, size_t size) { return sto
 bool EspClass::flashEraseSector(uint32_t sector) { return store_open() && store.eraseSector(sector); }
 bool EspClass::flashWrite(uint32_t addr, const uint32_t *src, size_t size) { return store_open() && store.write(addr, src, size); }
 
+// ---- the device token's second copy: NVS blob "token" (dc_token_load / dc_token_save, dc_pure.cpp, host-tested) ----
+// Hooks for patch 0022's deviceBegin(), which runs in the fw task before web_idf.cpp sets tokenReady. Nothing here is reachable
+// from /safety/*, and with NVS unavailable both hooks do nothing: the clock then behaves as before.
+static bool token_load(char *out, size_t n) {
+    char b[65];
+    if (n < sizeof b || !store_open() || !dc_token_load(&io, nullptr, b)) return false;
+    memcpy(out, b, sizeof b);
+    return true;
+}
+static void token_save(const char *t) { if (store_open()) dc_token_save(&io, nullptr, t); }
+
 // ---- 12 / 24 h display mode: NVS u8 "h12" in our own namespace (dc_h12_load / dc_h12_save, dc_pure.cpp, host-tested) ----
 static bool u8_get(void *, const char *k, uint8_t *v) {
     nvs_handle_t x;
@@ -145,7 +186,17 @@ static const DcU8Io u8io = {u8_get, u8_set};
 static void h12_save(bool on) { dc_h12_save(&u8io, nullptr, on); }   // written only when the mode changed (clock12Set)
 
 // fw task, before upstream's setup(): the stored mode (12 h when absent or NVS is unavailable), then changes are stored
+void dc_token_begin() {
+    tokenBackupLoad = token_load;
+    tokenBackupSave = token_save;
+}
+
 void dc_clock12_begin() {
     clock12Set(dc_h12_load(&u8io, nullptr));
     clock12Saver = h12_save;
 }
+
+// the setup state: the rescue AP is up and the station has no IP (the AP lingers 60 s after the IP returns: not setup then)
+bool dcSetupApUp() { return dc_ap_up() && !dc_sta_ip(); }
+const char *dcSetupCode() { return dc_setup_code(); }
+int dcJoinFail() { return (int)dc_join_fail(); }

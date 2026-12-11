@@ -2,6 +2,30 @@
 
 Report only: no source was changed. Run `scripts/lint.sh` (about 2.5 min with the build, `--no-build --no-upstream` about 1 min). Raw output lands in `port/build/lint/`.
 
+## Status (Dec 2026): this report is a snapshot, and its "Risky" section is out of date
+
+The findings below were taken against base `port` = `3012ddc`. **All seven items ranked "Risky (worth fixing)" have since been
+fixed** -- verified in the current tree:
+
+| # | Was | Now |
+|---|---|---|
+| 1 | `wifi_config_t sc = { 0 }` initialises one union member | `memset(&sc, 0, sizeof sc)` / `&ac` (`main.c:365, 473, 478`) |
+| 2 | httpd slot could go `IDLE` while the firmware task still ran | `ABANDONED` state in the `dc_slot_*` machine (`web_idf.cpp`, `dc_pure.cpp`) |
+| 3 | token compared with `strcmp` (not constant time) | `dc_ct_equal` (`web_idf.cpp:50`) |
+| 4 | `xTaskCreate(restart_task, ...)` result unchecked | falls back to `revert_and_restart()` (`main.c:248-250`) |
+| 5 | Wi-Fi init return codes ignored | checked chain into `s_wifi_err`, shown in `/safety/status` (`main.c:465-480`) |
+| 6 | `getString()` dropped a slice after an embedded NUL | `out.concat(t, n)` (`sim/shim/HttpClient.cpp:307`) |
+| 7 | `begin()` accepted `http://host:80x/p` | port parse validates the terminator (`HttpClient.cpp:243-250`) |
+
+**Current counts** (full `bash scripts/lint.sh`, Dec 2026): clang-tidy 96, cppcheck 24, gcc 75, pyflakes 1 -- against 69 / 2 / 75 / 1
+below. The growth is in the report-only checks and predates this snapshot's successor commits; most of it arrived with the
+hardening work that fixed items 1-7 (more code, and `performance-enum-size` / `concurrency-mt-unsafe` dominate). Gate (d) still
+passes every check. **Regenerating this report is an open chore**; until then, read the "Risky" section as history, not as a
+to-do list, and trust the gate rather than the counts.
+
+Note for anyone re-running it: use `bash scripts/lint.sh`, not `sh` -- the script is bash and dash fails at line 101
+("Bad substitution").
+
 ## Tools
 
 | Tool | Version | Source |

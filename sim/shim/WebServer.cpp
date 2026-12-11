@@ -10,7 +10,24 @@
 MDNSResponder MDNS;
 ESP8266WiFiClass WiFi;
 
-wl_status_t ESP8266WiFiClass::status() { return WL_CONNECTED; }
+// SIM_OFFLINE=1 / SIM_SETUP_AP=1 (sim only): the clock has no IP / the rescue AP is up. Read once, lazily (see millis()).
+static bool simSetupAp() {
+    static const bool on = [] { const char *e = getenv("SIM_SETUP_AP"); return e && *e == '1'; }();
+    return on;
+}
+static bool simOffline() {
+    static const bool on = [] { const char *e = getenv("SIM_OFFLINE"); return e && *e == '1'; }();
+    return on || simSetupAp();   // a clock with an IP is not in setup
+}
+wl_status_t ESP8266WiFiClass::status() { return simOffline() ? WL_DISCONNECTED : WL_CONNECTED; }
+bool dcSetupApUp() { return simSetupAp(); }
+// a fixed code in the simulator: screenshots must be reproducible, and nothing here authorises anything
+const char *dcSetupCode() { return simSetupAp() ? "k7q2mx" : ""; }
+// SIM_JOIN_FAIL=<0..4> (sim only): pretend the last join failed that way, so each message can be screenshot.
+int dcJoinFail() {
+    static const int v = [] { const char *e = getenv("SIM_JOIN_FAIL"); return e ? atoi(e) : 0; }();
+    return v;
+}
 int32_t ESP8266WiFiClass::RSSI() { return -52; }
 IPAddress ESP8266WiFiClass::localIP() { return IPAddress(127, 0, 0, 1); }
 void configTime(const char *, const char *, const char *) {}  // the PC clock is already right

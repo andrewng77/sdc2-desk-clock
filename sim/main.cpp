@@ -7,6 +7,7 @@
 #include "clock12.h"
 #include "device.h"
 #include "viewer.h"
+#include "model.h"
 
 void setup();
 void loop();
@@ -34,6 +35,7 @@ int main(int, char **argv) {
     sim_argv = argv;
     setvbuf(stdout, nullptr, _IOLBF, 0);
     viewerBegin();
+    modelAwakeWithoutHost(true);   // the port's default (patch 0013): a clock with no host stays awake
     clock12Set(true);   // the port's default (the device reads NVS "h12"); the simulator keeps no copy
     setup();
     printf("[sim] up. pair with: claude-clock setup --ip 127.0.0.1:%s\n", getenv("SIM_PORT") ? getenv("SIM_PORT") : "8080");

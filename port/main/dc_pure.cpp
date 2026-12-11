@@ -119,6 +119,8 @@ sc_route_t dc_route(const char *uri) {
     size_t n = strcspn(uri, "?");
     if (n == 14 && !strncmp(uri, "/safety/status", 14)) return SC_ROUTE_STATUS;
     if (n == 14 && !strncmp(uri, "/safety/revert", 14)) return SC_ROUTE_REVERT;
+    if (n == 6 && !strncmp(uri, "/setup", 6)) return SC_ROUTE_SETUP;
+    if (n > 6 && !strncmp(uri, "/setup/", 7)) return SC_ROUTE_SETUP;
     return SC_ROUTE_OTHER;
 }
 
@@ -227,3 +229,94 @@ bool dc_h12_load(const DcU8Io *io, void *ctx) {
     return !io->get(ctx, "h12", &v) || v != 0;
 }
 bool dc_h12_save(const DcU8Io *io, void *ctx, bool on) { return io->set(ctx, "h12", on ? 1 : 0); }
+
+// ---- the device token's second copy ----
+bool dc_token_valid(const char *t) {
+    size_t n = t ? strlen(t) : 0;
+    if (n < 16 || n > 64) return false;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)t[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+    }
+    return true;
+}
+
+bool dc_token_load(const DcStoreIo *io, void *ctx, char out[65]) {
+    out[0] = 0;
+    char b[65];
+    size_t n = 64;   // a longer blob fails the read: not ours
+    if (!io->get(ctx, "token", b, &n) || n > 64) return false;
+    b[n] = 0;
+    if (!dc_token_valid(b)) return false;
+    memcpy(out, b, n + 1);
+    return true;
+}
+
+bool dc_token_save(const DcStoreIo *io, void *ctx, const char *token) {
+    if (!dc_token_valid(token)) return false;
+    char cur[65];
+    if (dc_token_load(io, ctx, cur) && !strcmp(cur, token)) return true;   // already there: no flash write
+    return io->set(ctx, "token", token, strlen(token)) && io->commit(ctx);
+}
+
+// ---- Wi-Fi setup page helpers ----
+static const char CODE_ALPHA[] = "abcdefghjkmnpqrstuvwxyz23456789";   // 31 characters
+static_assert(sizeof CODE_ALPHA == 32, "31 characters + NUL");
+
+void dc_setup_code_make(uint32_t rnd, char out[7]) {
+    uint32_t h = 2166136261u;   // FNV-1a offset basis
+    for (int i = 0; i < 4; i++) h = (h ^ (rnd >> (8 * i) & 255)) * 16777619u;
+    for (int i = 0; i < 6; i++) {
+        h = (h ^ unsigned(i + 1)) * 16777619u;
+        out[i] = CODE_ALPHA[(h >> 8) % 31];   // bits above the weakest byte; the modulo bias (2^24 / 31) is negligible
+    }
+    out[6] = 0;
+}
+
+bool dc_setup_code_ok(const char *expected, const char *submitted) {
+    if (!expected || !submitted || strlen(submitted) != 6) return false;
+    unsigned diff = 0, liveE = 1;
+    for (int i = 0; i < 6; i++) {   // no early exit; expected is read only up to its NUL
+        unsigned e = (unsigned char)*expected;
+        diff |= unsigned(tolower(int(e))) ^ unsigned(tolower((unsigned char)submitted[i]));
+        liveE &= e != 0;
+        expected += liveE;
+    }
+    return diff == 0 && *expected == 0;   // expected must be exactly 6 long too
+}
+
+static int hexval(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;   // also for the NUL: a '%' near the end never reads past it
+}
+
+bool dc_form_field(const char *body, const char *key, char *out, size_t out_sz) {
+    if (!out || !out_sz) return false;
+    out[0] = 0;
+    if (!body || !key) return false;
+    size_t kl = strlen(key);
+    for (const char *f = body;;) {
+        if (!strncmp(f, key, kl) && f[kl] == '=') {
+            size_t o = 0;
+            for (const char *p = f + kl + 1; *p && *p != '&'; p++) {
+                int c = (unsigned char)*p;
+                if (c == '+') c = ' ';
+                else if (c == '%') {
+                    int hi = hexval(p[1]), lo = hi < 0 ? -1 : hexval(p[2]);
+                    if (hi < 0 || lo < 0 || (hi | lo) == 0) { out[0] = 0; return false; }   // malformed, or %00 (would cut a credential short)
+                    c = hi << 4 | lo;
+                    p += 2;
+                }
+                if (o + 1 >= out_sz) { out[0] = 0; return false; }   // would not fit with the NUL: refuse, do not truncate
+                out[o++] = char(c);
+            }
+            out[o] = 0;
+            return true;
+        }
+        f = strchr(f, '&');
+        if (!f) return false;
+        f++;
+    }
+}

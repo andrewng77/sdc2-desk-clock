@@ -12,6 +12,16 @@ ESP-IDF build.
 
 `SIM_DATE=YYYY-MM-DD[THH:MM]` makes the clock's local date/time start there (sim only; `festive_shots.sh` uses it for the festive overlays).
 
+`SIM_UPTIME_MS=<ms>` starts `millis()` there, as if the clock had already been running that long (sim only). Time-dependent screens can then
+be shot in seconds instead of waited out: the one-hour "no host" sleep window (`AWAY_SLEEP_MS`), the 30-minute bored window, the evening
+threshold. Example: `SIM_DATE=2026-12-25T10:00 SIM_UPTIME_MS=3900000 ./build/deskclock-sim` shows a host-less clock 65 minutes in.
+
+`SIM_OFFLINE=1` makes the Wi-Fi station report no link (sim only; the sim is online otherwise), so the offline screens can be shot.
+Example: `SIM_OFFLINE=1 ./build/deskclock-sim`.
+
+`SIM_SETUP_AP=1` says the rescue AP is up and the clock has no network (sim only), the state `dcSetupApUp()` reports on the device; it
+implies `SIM_OFFLINE=1`. Example: `SIM_SETUP_AP=1 ./build/deskclock-sim`.
+
 The pairing code is drawn on the screen and printed to stdout (`[sim] pairing code: XXXXXX`). Flash image and RTC
 memory live in `state/` (`$SIM_STATE`); delete it to simulate a factory-fresh clock. `ESP.restart()` re-execs and
 keeps both. Outgoing HTTP is real (`shim/HttpClient.cpp`, the file the ESP-IDF build uses too): set `SIM_HTTP_REDIRECT=host:port` and

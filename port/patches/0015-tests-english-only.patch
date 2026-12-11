@@ -1,0 +1,265 @@
+Tests amended to match English only (patch 0014). upstream's own tests assert the Ukrainian column; upstream/ is a gitignored checkout that
+must never be edited, so apply.sh now copies upstream/firmware/test into the patched tree and port/test/run.sh builds upstream's suites from
+THAT copy. This patch is the visible, reviewable amendment: every Ukrainian expectation is either deleted or turned into its English
+equivalent; no test is deleted. Everything else in upstream's tests is untouched (non-Latin Wi-Fi names and the region/alert strings stay:
+those are user data, not UI text).
+  test_i18n    "uk" still parses but selects English; the "every text has a Ukrainian version" check is dropped; empty Ukrainian captions skipped no more
+  test_scenes  scene titles must be non-empty, not the bare name, and free of '"', '\' and '|'
+  test_model   verbs and reset-timer units asserted in English
+  test_info    weather / forecast / today / alert / meeting cards asserted in English
+diff -ruN a/test/test_i18n/test_main.cpp b/test/test_i18n/test_main.cpp
+--- a/test/test_i18n/test_main.cpp	2026-12-10 18:00:04.199067302 +0800
++++ b/test/test_i18n/test_main.cpp	2026-12-10 18:00:04.247067788 +0800
+@@ -14,19 +14,16 @@
+ void test_default_is_english_and_switches() {
+     TEST_ASSERT_EQUAL(int(Lang::En), int(lang()));
+     TEST_ASSERT_EQUAL_STRING("Running", verbFor("Bash"));
+-    setLang(Lang::Uk);
+-    TEST_ASSERT_EQUAL_STRING("Виконує", verbFor("Bash"));
+-    TEST_ASSERT_EQUAL_STRING("Ліміт", tr(T_LIMIT));
++    setLang(Lang::Uk);  // Ukrainian is gone (patch 0014): selecting it still gives English
++    TEST_ASSERT_EQUAL(int(Lang::En), int(lang()));
++    TEST_ASSERT_EQUAL_STRING("Running", verbFor("Bash"));
++    TEST_ASSERT_EQUAL_STRING("Limit", tr(T_LIMIT));
+ }
+ 
+ void test_every_text_has_both_languages() {
+     for (int i = 0; i < T_COUNT; i++) {
+-        setLang(Lang::En);
+         std::string en = tr(Txt(i));
+-        setLang(Lang::Uk);
+-        std::string uk = tr(Txt(i));
+         TEST_ASSERT_FALSE_MESSAGE(en.empty(), "missing English text");
+-        TEST_ASSERT_FALSE_MESSAGE(uk.empty(), "missing Ukrainian text");
+     }
+ }
+ 
+@@ -41,9 +38,9 @@
+     TEST_ASSERT_EQUAL_STRING("3d", resetShort(3 * 86400 + 60, true).c_str());
+     TEST_ASSERT_EQUAL_STRING("5h", resetShort(5 * 3600 + 60, true).c_str());
+     TEST_ASSERT_EQUAL_STRING("1:05", resetShort(65 * 60, false).c_str());
+-    setLang(Lang::Uk);
+-    TEST_ASSERT_EQUAL_STRING("ЧТ 26.11", dateShort(4, 26, 11).c_str());
+-    TEST_ASSERT_EQUAL_STRING("45хв", resetShort(45 * 60, false).c_str());
++    setLang(Lang::Uk);  // still English
++    TEST_ASSERT_EQUAL_STRING("THU 26 NOV", dateShort(4, 26, 11).c_str());
++    TEST_ASSERT_EQUAL_STRING("45m", resetShort(45 * 60, false).c_str());
+ }
+ 
+ void test_every_captioned_scene_has_an_english_caption() {
+@@ -54,14 +51,13 @@
+         TEST_ASSERT_TRUE_MESSAGE(en && *en, s.name);
+         for (const char *p = en; *p; p++) TEST_ASSERT_TRUE_MESSAGE((unsigned char)*p < 0x80, s.name);  // English = ASCII
+     }
+-    setLang(Lang::Uk);
+-    TEST_ASSERT_EQUAL_STRING("Гелловін", sceneCaption("halloween", "Гелловін"));
++    TEST_ASSERT_EQUAL_STRING("Halloween", sceneCaption("halloween", "Гелловін"));
+ }
+ 
+ void test_lang_codes_and_settings_record() {
+     Lang l;
+     TEST_ASSERT_TRUE(parseLang("uk", l));
+-    TEST_ASSERT_EQUAL(int(Lang::Uk), int(l));
++    TEST_ASSERT_EQUAL(int(Lang::En), int(l));  // "uk" is accepted and means English (patch 0014)
+     TEST_ASSERT_TRUE(parseLang("en", l));
+     TEST_ASSERT_FALSE(parseLang("de", l));
+     Settings s;
+diff -ruN a/test/test_info/test_main.cpp b/test/test_info/test_main.cpp
+--- a/test/test_info/test_main.cpp	2026-12-10 18:00:04.199067302 +0800
++++ b/test/test_info/test_main.cpp	2026-12-10 18:00:04.247067788 +0800
+@@ -45,9 +45,7 @@
+     TEST_ASSERT_EQUAL_STRING("+3° cloudy", weatherText(WeatherNow{803, 3, 5, 0, false}).c_str());
+     TEST_ASSERT_EQUAL_STRING("-8° snow", weatherText(WeatherNow{600, -8, 1, 0, false}).c_str());
+     TEST_ASSERT_EQUAL_STRING("0° clear", weatherText(WeatherNow{800, 0, 1, 0, false}).c_str());
+-    setLang(Lang::Uk);
+-    TEST_ASSERT_EQUAL_STRING("+3° хмарно", weatherText(WeatherNow{803, 3, 5, 0, false}).c_str());
+-    TEST_ASSERT_EQUAL_STRING("+12° гроза", weatherText(WeatherNow{202, 12, 5, 0, false}).c_str());
++    TEST_ASSERT_EQUAL_STRING("+12° storm", weatherText(WeatherNow{202, 12, 5, 0, false}).c_str());
+ }
+ 
+ static const char *ALERTS =
+@@ -83,8 +81,6 @@
+     TEST_ASSERT_EQUAL(-4, w.feels);
+     TEST_ASSERT_TRUE(w.night);
+     TEST_ASSERT_EQUAL_STRING("feels -4° · 5 m/s", weatherDetail(w).c_str());
+-    setLang(Lang::Uk);
+-    TEST_ASSERT_EQUAL_STRING("відчув. -4° · 5 м/с", weatherDetail(w).c_str());
+     TEST_ASSERT_EQUAL(int(InfoIcon::Cloud), int(weatherIcon(w)));
+     TEST_ASSERT_EQUAL(int(InfoIcon::Moon), int(weatherIcon(WeatherNow{800, 0, 1, 0, true})));
+     TEST_ASSERT_EQUAL(int(InfoIcon::Sun), int(weatherIcon(WeatherNow{800, 0, 1, 0, false})));
+@@ -97,7 +93,6 @@
+ }
+ 
+ void test_rain_forecast_replaces_the_detail_line() {
+-    setLang(Lang::Uk);
+     TEST_ASSERT_EQUAL(int(Weather::Unknown), int(precipOf(803)));
+     TEST_ASSERT_EQUAL(int(Weather::Rain), int(precipOf(501)));
+     TEST_ASSERT_EQUAL(int(Weather::Snow), int(precipOf(600)));
+@@ -106,16 +101,16 @@
+     in.onWeather(WeatherNow{803, 3, 2, 1, false}, 0);
+     const uint32_t E = 1764000000;
+     in.onForecast(Weather::Rain, E + 3 * 3600, "18:00", 0);
+-    TEST_ASSERT_EQUAL_STRING("відч. +1° · дощ о 18", in.card(0, 1, E).line2.c_str());
+-    TEST_ASSERT_EQUAL_STRING("відчув. +1° · 2 м/с", in.card(0, 1, E + 4 * 3600).line2.c_str());  // it already began
++    TEST_ASSERT_EQUAL_STRING("feels +1° · rain 18h", in.card(0, 1, E).line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("feels +1° · 2 m/s", in.card(0, 1, E + 4 * 3600).line2.c_str());  // it already began
+     in.onForecast(Weather::Snow, E + 3600, "15:00", 0);
+-    TEST_ASSERT_EQUAL_STRING("відч. +1° · сніг о 15", in.card(0, 1, E).line2.c_str());
+-    TEST_ASSERT_EQUAL_STRING("відчув. +1° · 2 м/с", in.card(0, 1, 0).line2.c_str());  // time unknown
++    TEST_ASSERT_EQUAL_STRING("feels +1° · snow 15h", in.card(0, 1, E).line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("feels +1° · 2 m/s", in.card(0, 1, 0).line2.c_str());  // time unknown
+     in.onWeather(WeatherNow{601, 0, 2, -3, false}, 1000);  // snowing now: no "snow at"
+-    TEST_ASSERT_EQUAL_STRING("відчув. -3° · 2 м/с", in.card(1000, 1, E).line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("feels -3° · 2 m/s", in.card(1000, 1, E).line2.c_str());
+     in.onForecast(Weather::Unknown, 0, "", 2000);           // dry ahead
+     in.onWeather(WeatherNow{803, 3, 2, 1, false}, 2000);
+-    TEST_ASSERT_EQUAL_STRING("відчув. +1° · 2 м/с", in.card(2000, 1, E).line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("feels +1° · 2 m/s", in.card(2000, 1, E).line2.c_str());
+     setLang(Lang::En);
+ }
+ 
+@@ -132,14 +127,13 @@
+     for (uint32_t t = 20 * MIN; t <= 120 * MIN; t += 1000) in.onBusy(true, t, DAY);
+     for (int i = 0; i < 26; i++) in.onAnswer(DAY);
+     for (int i = 0; i < 3; i++) in.onCommit(DAY);
+-    setLang(Lang::Uk);
+     c = in.card(120 * MIN, DAY);
+-    TEST_ASSERT_EQUAL_STRING("Сьогодні 1:52", c.line1.c_str());
+-    TEST_ASSERT_EQUAL_STRING("27 відп. · 4 коміти", c.line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("Today 1:52", c.line1.c_str());
++    TEST_ASSERT_EQUAL_STRING("27 ans. · 4 commits", c.line2.c_str());
+     for (int i = 0; i < 17; i++) in.onCommit(DAY);
+-    TEST_ASSERT_EQUAL_STRING("27 відп. · 21 коміт", in.card(120 * MIN, DAY).line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("27 ans. · 21 commits", in.card(120 * MIN, DAY).line2.c_str());
+     in.onCommit(DAY + 1);  // a new day starts from zero
+-    TEST_ASSERT_EQUAL_STRING("0 відп. · 1 коміт", in.card(121 * MIN, DAY + 1).line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("0 ans. · 1 commit", in.card(121 * MIN, DAY + 1).line2.c_str());
+     TEST_ASSERT_TRUE(in.card(121 * MIN, DAY).line1.empty());  // stale day is never shown
+ }
+ 
+@@ -245,9 +239,8 @@
+     TEST_ASSERT_EQUAL(0, c.items);  // no dots while the alert holds the card
+     in.onAlert(true, 30 * MIN);
+     TEST_ASSERT_EQUAL_STRING("Air raid alert 20m", in.card(30 * MIN, DAY).line1.c_str());
+-    setLang(Lang::Uk);
+     in.onAlert(true, 74 * MIN);
+-    TEST_ASSERT_EQUAL_STRING("Тривога 1:05", in.card(75 * MIN, DAY).line1.c_str());
++    TEST_ASSERT_EQUAL_STRING("Air raid alert 1:05", in.card(75 * MIN, DAY).line1.c_str());
+ }
+ 
+ void test_alert_end_feeds_the_all_clear_scene_for_10_min() {
+@@ -280,19 +273,18 @@
+ }
+ 
+ void test_threat_and_partial_levels() {
+-    setLang(Lang::Uk);
+     Info in;
+     in.setRegion("м. Київ");
+     in.onAlertLevel(AlertLevel::Threat, 0);  // yellow: a possible alert, not an alert
+     TEST_ASSERT_FALSE(isAlert(in.alert(MIN)));
+     Info::Card c = in.card(MIN, DAY);
+-    TEST_ASSERT_EQUAL_STRING("Загроза", c.line1.c_str());
++    TEST_ASSERT_EQUAL_STRING("Threat", c.line1.c_str());
+     TEST_ASSERT_EQUAL(5, c.tone);
+     TEST_ASSERT_FALSE(in.alertEnded(MIN));
+     in.onAlertLevel(AlertLevel::Partial, 2 * MIN);  // some hromadas of the oblast
+     TEST_ASSERT_TRUE(isAlert(in.alert(2 * MIN)));
+     c = in.card(4 * MIN, DAY);
+-    TEST_ASSERT_EQUAL_STRING("Частково 2хв", c.line1.c_str());
++    TEST_ASSERT_EQUAL_STRING("Partial 2m", c.line1.c_str());
+     TEST_ASSERT_EQUAL(6, c.tone);
+     setLang(Lang::En);
+ }
+@@ -364,10 +356,9 @@
+     TEST_ASSERT_EQUAL(3, c.tone);
+     TEST_ASSERT_TRUE(in.inMeeting(E0 + 3 * 3600 + 35 * 60));
+     // after it the next one, untitled
+-    setLang(Lang::Uk);
+     c = in.card(5000, DAY, E0 + 4 * 3600 + 60);
+-    TEST_ASSERT_EQUAL_STRING("Через 59хв", c.line1.c_str());
+-    TEST_ASSERT_EQUAL_STRING("Зустріч", c.line2.c_str());
++    TEST_ASSERT_EQUAL_STRING("In 59m", c.line1.c_str());
++    TEST_ASSERT_EQUAL_STRING("Meeting", c.line2.c_str());
+     // all over: back to weather only
+     TEST_ASSERT_EQUAL(1, in.card(5000, DAY, E0 + 7 * 3600).items);
+     TEST_ASSERT_FALSE(in.inMeeting(0));  // time not known yet
+diff -ruN a/test/test_model/test_main.cpp b/test/test_model/test_main.cpp
+--- a/test/test_model/test_main.cpp	2026-12-10 18:00:04.203067340 +0800
++++ b/test/test_model/test_main.cpp	2026-12-10 18:00:04.247067788 +0800
+@@ -454,22 +454,21 @@
+ 
+ // ---- Task 4 (MVP part): verbs, hat, sprites ----
+ void test_verb_for_tool() {
+-    setLang(Lang::Uk);  // Ukrainian texts (English is covered in test_i18n)
+-    TEST_ASSERT_EQUAL_STRING("Виконує", verbFor("Bash"));
+-    TEST_ASSERT_EQUAL_STRING("Редагує", verbFor("Edit"));
+-    TEST_ASSERT_EQUAL_STRING("Редагує", verbFor("Write"));
+-    TEST_ASSERT_EQUAL_STRING("Редагує", verbFor("MultiEdit"));
+-    TEST_ASSERT_EQUAL_STRING("Редагує", verbFor("NotebookEdit"));
+-    TEST_ASSERT_EQUAL_STRING("Читає", verbFor("Read"));
+-    TEST_ASSERT_EQUAL_STRING("Читає", verbFor("Grep"));
+-    TEST_ASSERT_EQUAL_STRING("Читає", verbFor("Glob"));
+-    TEST_ASSERT_EQUAL_STRING("Делегує", verbFor("Task"));
+-    TEST_ASSERT_EQUAL_STRING("Делегує", verbFor("Agent"));
+-    TEST_ASSERT_EQUAL_STRING("Шукає", verbFor("WebSearch"));
+-    TEST_ASSERT_EQUAL_STRING("Шукає", verbFor("WebFetch"));
+-    TEST_ASSERT_EQUAL_STRING("Викликає", verbFor("mcp__clickup__clickup_create_task"));  // MCP: any action, not a search
+-    TEST_ASSERT_EQUAL_STRING("Працює", verbFor("SomethingNew"));
+-    TEST_ASSERT_EQUAL_STRING("Працює", verbFor(""));
++    TEST_ASSERT_EQUAL_STRING("Running", verbFor("Bash"));
++    TEST_ASSERT_EQUAL_STRING("Editing", verbFor("Edit"));
++    TEST_ASSERT_EQUAL_STRING("Editing", verbFor("Write"));
++    TEST_ASSERT_EQUAL_STRING("Editing", verbFor("MultiEdit"));
++    TEST_ASSERT_EQUAL_STRING("Editing", verbFor("NotebookEdit"));
++    TEST_ASSERT_EQUAL_STRING("Reading", verbFor("Read"));
++    TEST_ASSERT_EQUAL_STRING("Reading", verbFor("Grep"));
++    TEST_ASSERT_EQUAL_STRING("Reading", verbFor("Glob"));
++    TEST_ASSERT_EQUAL_STRING("Delegating", verbFor("Task"));
++    TEST_ASSERT_EQUAL_STRING("Delegating", verbFor("Agent"));
++    TEST_ASSERT_EQUAL_STRING("Searching", verbFor("WebSearch"));
++    TEST_ASSERT_EQUAL_STRING("Searching", verbFor("WebFetch"));
++    TEST_ASSERT_EQUAL_STRING("Calling", verbFor("mcp__clickup__clickup_create_task"));  // MCP: any action, not a search
++    TEST_ASSERT_EQUAL_STRING("Working", verbFor("SomethingNew"));
++    TEST_ASSERT_EQUAL_STRING("Working", verbFor(""));
+ }
+ 
+ void test_hat_season() {
+@@ -540,15 +539,14 @@
+ }
+ 
+ void test_reset_timer_one_line() {  // fits the 26 px gauge column under the percent
+-    setLang(Lang::Uk);  // Ukrainian texts (English is covered in test_i18n)
+     TEST_ASSERT_EQUAL_STRING("2:14", resetShort(2 * 3600 + 14 * 60 + 30, false).c_str());  // 5h window: h:mm
+     TEST_ASSERT_EQUAL_STRING("1:05", resetShort(65 * 60, false).c_str());
+     TEST_ASSERT_EQUAL_STRING("4:59", resetShort(5 * 3600 - 1, false).c_str());
+-    TEST_ASSERT_EQUAL_STRING("45хв", resetShort(45 * 60 + 10, false).c_str());            // under an hour: minutes
+-    TEST_ASSERT_EQUAL_STRING("3д", resetShort(3 * 86400 + 4 * 3600 + 59, true).c_str()); // 7d: days
+-    TEST_ASSERT_EQUAL_STRING("5г", resetShort(5 * 3600 + 7 * 60, true).c_str());         // 7d under a day: hours
+-    TEST_ASSERT_EQUAL_STRING("30хв", resetShort(30 * 60, true).c_str());
+-    TEST_ASSERT_EQUAL_STRING("0хв", resetShort(-5, false).c_str());
++    TEST_ASSERT_EQUAL_STRING("45m", resetShort(45 * 60 + 10, false).c_str());            // under an hour: minutes
++    TEST_ASSERT_EQUAL_STRING("3d", resetShort(3 * 86400 + 4 * 3600 + 59, true).c_str()); // 7d: days
++    TEST_ASSERT_EQUAL_STRING("5h", resetShort(5 * 3600 + 7 * 60, true).c_str());         // 7d under a day: hours
++    TEST_ASSERT_EQUAL_STRING("30m", resetShort(30 * 60, true).c_str());
++    TEST_ASSERT_EQUAL_STRING("0m", resetShort(-5, false).c_str());
+ }
+ 
+ void test_reset_timer_only_from_70_and_pace() {
+diff -ruN a/test/test_scenes/test_main.cpp b/test/test_scenes/test_main.cpp
+--- a/test/test_scenes/test_main.cpp	2026-12-10 18:00:04.203067340 +0800
++++ b/test/test_scenes/test_main.cpp	2026-12-10 18:00:04.247067788 +0800
+@@ -189,12 +189,9 @@
+             TEST_ASSERT_EQUAL(-1, pinnedScene((std::string(sc.name) + ",0").c_str(), 1000));  // work scenes: not pinnable
+             continue;
+         }
+-        setLang(Lang::En);
+         std::string en = sceneTitle(sc.name);
+-        setLang(Lang::Uk);
+-        std::string uk = sceneTitle(sc.name);
+-        TEST_ASSERT_TRUE_MESSAGE(en != sc.name && uk != sc.name && en != uk, sc.name);
+-        TEST_ASSERT_TRUE_MESSAGE((en + uk).find_first_of("\"\\") == std::string::npos, sc.name);  // JSON-safe as is
++        TEST_ASSERT_TRUE_MESSAGE(!en.empty() && en != sc.name, sc.name);   // never blank, never the bare name
++        TEST_ASSERT_TRUE_MESSAGE(en.find_first_of("\"\\|") == std::string::npos, sc.name);  // JSON-safe as is
+         TEST_ASSERT_EQUAL(i, pinnedScene((std::string(sc.name) + ",0").c_str(), 1000));
+     }
+     setLang(Lang::En);

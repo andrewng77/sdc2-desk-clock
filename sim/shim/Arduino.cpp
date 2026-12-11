@@ -37,7 +37,12 @@ uint32_t micros() {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return uint32_t((t.tv_sec - t0.tv_sec) * 1000000ull + (t.tv_nsec - t0.tv_nsec) / 1000);
 }
-uint32_t millis() { return micros() / 1000; }
+// SIM_UPTIME_MS=<ms> (sim only): millis() starts there, as if the clock had already been running that long, so the
+// one-hour "no host" window and the 30-minute bored window can be screenshot in seconds. The port never has this.
+uint32_t millis() {
+    static const uint32_t upMs = [] { const char *e = getenv("SIM_UPTIME_MS"); return e ? uint32_t(strtoul(e, nullptr, 10)) : 0u; }();
+    return upMs + micros() / 1000;
+}
 void delay(uint32_t ms) { usleep(ms * 1000); }
 void yield() {}
 void analogWrite(uint8_t, int value) { sim_backlight_duty = value; }

@@ -106,8 +106,6 @@ void test_forecast_hour() {
     TEST_ASSERT_EQUAL_STRING("17h", forecastHour(17).c_str());
     TEST_ASSERT_EQUAL_STRING("78% · rain 17h", hint(Weather::Rain, 17, 78, 1).c_str());
     clock12Set(true);
-    setLang(Lang::Uk);   // Ukrainian: whole hours as before, whatever the mode
-    TEST_ASSERT_EQUAL_STRING("17", forecastHour(17).c_str());
 }
 
 void test_forecast_hint_fits_card() {   // every hour, every kind, every humidity and feels variant, in both modes
